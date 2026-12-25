@@ -9,6 +9,9 @@ pub enum InventoryItemDetails {
         amount: u16,
         equipped_position: EquipPosition,
         flags: RegularItemFlags,
+        /// Enchant grade, kept for every item type: storage add 0x0B44 (kro_c1.exe 0x7B5700 / 0x7B589D) and
+        /// pickup 0x0B41 (0x7C39FC / 0x7C3E2C read byte +0x45, 0x7C3C87 stores it); the item lists have none (0).
+        grade: u8,
     },
     Equippable {
         equip_position: EquipPosition,

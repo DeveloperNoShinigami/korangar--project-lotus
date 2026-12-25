@@ -1,3 +1,4 @@
+mod binding;
 mod event;
 mod key;
 mod mode;
@@ -6,11 +7,12 @@ use std::mem::variant_count;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ragnarok_packets::{ClientTick, HotbarSlot};
+use ragnarok_packets::ClientTick;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::keyboard::KeyCode;
 
+pub use self::binding::{KeyAction, KeyBinding, key_code};
 pub use self::event::InputEvent;
 pub use self::key::Key;
 pub use self::mode::{Grabbed, MouseInputMode, MouseModeExt};
@@ -32,6 +34,9 @@ pub struct InputReport {
     pub mouse_position: ScreenPosition,
     pub mouse_delta: ScreenSize,
     pub mouse_button_released: bool,
+    /// The right button went up this frame, whatever the left one did (UIWindowMgr 0x63F820 sends the right release
+    /// 0x63FED6 and the left release 0x63FEEA in the same pass).
+    pub right_mouse_button_released: bool,
     pub left_mouse_button_down: bool,
     pub scroll: Option<f32>,
     pub drag: Option<ScreenSize>,
@@ -39,7 +44,23 @@ pub struct InputReport {
     pub mouse_target: PickerTarget,
 }
 
+/// Counters for the dev diagnostics of a lost `kg_click_screen` (mcp `click_diag`).
+#[cfg(feature = "mcp")]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct InputDiag {
+    /// OS `CursorMoved` events.
+    pub os_cursor_moves: u32,
+    /// `Focused(false)` events (`reset`).
+    pub focus_losses: u32,
+    /// Resets that hit a press `update_delta` had not read yet (the press is dropped, like the exe's 0x907980).
+    pub presses_eaten_by_reset: u32,
+    /// Frames whose `update_delta` reported a click.
+    pub clicks_reported: u32,
+}
+
 pub struct InputSystem {
+    #[cfg(feature = "mcp")]
+    pub diag: InputDiag,
     previous_mouse_position: ScreenPosition,
     new_mouse_position: ScreenPosition,
     mouse_delta: ScreenSize,
@@ -52,6 +73,7 @@ pub struct InputSystem {
     input_buffer: Vec<char>,
     picker_value: Arc<AtomicU64>,
     previous_mouse_button: Option<PreviousMouseButton>,
+    bindings: Vec<KeyBinding>,
 }
 
 impl InputSystem {
@@ -72,6 +94,8 @@ impl InputSystem {
         let previous_mouse_button = None;
 
         Self {
+            #[cfg(feature = "mcp")]
+            diag: InputDiag::default(),
             previous_mouse_position,
             new_mouse_position,
             mouse_delta,
@@ -84,10 +108,18 @@ impl InputSystem {
             input_buffer,
             picker_value,
             previous_mouse_button,
+            bindings: Vec::new(),
         }
     }
 
     pub fn reset(&mut self) {
+        #[cfg(feature = "mcp")]
+        {
+            self.diag.focus_losses += 1;
+            if self.left_mouse_button.press_pending() || self.right_mouse_button.press_pending() {
+                self.diag.presses_eaten_by_reset += 1;
+            }
+        }
         self.left_mouse_button.reset();
         self.right_mouse_button.reset();
         self.keys.iter_mut().for_each(|key| key.reset());
@@ -123,6 +155,11 @@ impl InputSystem {
     }
 
     pub fn buffer_character(&mut self, character: char) {
+        // An Alt combination is a hotkey, not text (WM_SYSKEYDOWN -> 0x8A6EF9 -> 0x640140): an edit with the focus
+        // does not get its character. AltGr (Ctrl + Alt) still types.
+        if self.alt_down() && !self.control_down() {
+            return;
+        }
         self.input_buffer.push(character);
     }
 
@@ -179,11 +216,17 @@ impl InputSystem {
             }
         }
 
+        #[cfg(feature = "mcp")]
+        {
+            self.diag.clicks_reported += u32::from(mouse_click.is_some());
+        }
+
         InputReport {
             mouse_click,
             mouse_position: self.new_mouse_position,
             mouse_delta: self.mouse_delta,
             mouse_button_released,
+            right_mouse_button_released: self.right_mouse_button.released(),
             left_mouse_button_down: self.left_mouse_button.down(),
             scroll: (self.scroll_delta != 0.0).then_some(self.scroll_delta),
             drag: self.left_mouse_button.down().then_some(self.mouse_delta),
@@ -192,8 +235,94 @@ impl InputSystem {
         }
     }
 
+    pub fn set_bindings(&mut self, bindings: Vec<KeyBinding>) {
+        self.bindings = bindings;
+    }
+
+    /// Either shift key held (GetAsyncKeyState(VK_SHIFT) of the item windows' shift-clicks).
+    pub fn shift_down(&self) -> bool {
+        self.get_key(KeyCode::ShiftLeft).down() || self.get_key(KeyCode::ShiftRight).down()
+    }
+
+    /// The key pressed this frame for Shortcut Settings as (virtual key, modifier): Esc removes the key (0, 0).
+    pub fn pressed_virtual_key(&self) -> Option<(u16, u16)> {
+        if self.get_key(KeyCode::Escape).pressed() {
+            return Some((0, 0));
+        }
+        let modifier = match () {
+            _ if self.get_key(KeyCode::AltLeft).down() || self.get_key(KeyCode::AltRight).down() => binding::ALT,
+            _ if self.get_key(KeyCode::ControlLeft).down() || self.get_key(KeyCode::ControlRight).down() => binding::CONTROL,
+            _ if self.get_key(KeyCode::ShiftLeft).down() || self.get_key(KeyCode::ShiftRight).down() => binding::SHIFT,
+            _ => 0,
+        };
+        (0..=255u16).find_map(|key| {
+            let code = binding::key_code(key)?;
+            self.get_key(code).pressed().then_some((key, modifier))
+        })
+    }
+
+    /// Whether Alt is held (the exe's GetAsyncKeyState(VK_MENU) checks, e.g. the cart right click 0x615A30).
+    pub fn alt_down(&self) -> bool {
+        self.get_key(KeyCode::AltLeft).down() || self.get_key(KeyCode::AltRight).down()
+    }
+
     fn get_key(&self, key_code: KeyCode) -> &Key {
         &self.keys[key_code as usize]
+    }
+
+    fn control_down(&self) -> bool {
+        self.get_key(KeyCode::ControlLeft).down() || self.get_key(KeyCode::ControlRight).down()
+    }
+
+    /// The keys of Shortcut Settings (hotkey.lub HOTKEY_1..3 plus the user's keys, built by the options feature). The
+    /// modifier must match exactly (GetBehaviorOfHotKey compares KEY1 and KEY2), Alt before Ctrl before Shift
+    /// (0x62A900). With `alt_ctrl_only` only the Alt and Ctrl keys: those always take the hotkey path, also while an
+    /// edit has the focus (the class test 0x640206 sends them to 0x640237 -> 0x63E620 before the edit-focus test).
+    fn push_bindings(&self, events: &mut Vec<InputEvent>, alt_ctrl_only: bool) {
+        let shift_down = self.get_key(KeyCode::ShiftLeft).down() || self.get_key(KeyCode::ShiftRight).down();
+        let modifier = match () {
+            _ if self.alt_down() => binding::ALT,
+            _ if self.control_down() => binding::CONTROL,
+            _ if shift_down => binding::SHIFT,
+            _ => 0,
+        };
+        for binding in &self.bindings {
+            if alt_ctrl_only && binding.modifier != binding::ALT && binding.modifier != binding::CONTROL {
+                continue;
+            }
+            let key = self.get_key(binding.key);
+            match &binding.action {
+                KeyAction::Hotbar { row, column } => {
+                    let column = *column;
+                    if key.pressed() && binding.modifier == modifier {
+                        events.push(match row {
+                            None => InputEvent::CastHotbarKey { column },
+                            Some(row) => InputEvent::CastSkill {
+                                slot: ragnarok_packets::HotbarSlot((row * 9 + column) as u16),
+                            },
+                        });
+                    }
+                    if key.released() {
+                        events.push(match row {
+                            None => InputEvent::StopHotbarKey { column },
+                            Some(row) => InputEvent::StopSkill {
+                                slot: ragnarok_packets::HotbarSlot((row * 9 + column) as u16),
+                            },
+                        });
+                    }
+                }
+                KeyAction::Event(event) => {
+                    if key.pressed() && binding.modifier == modifier {
+                        events.push(event.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The keys while an edit has the focus: only the Alt and Ctrl bindings (0x640206); the edit gets everything else.
+    pub fn handle_focused_keyboard_input(&mut self, events: &mut Vec<InputEvent>) {
+        self.push_bindings(events, true);
     }
 
     #[cfg_attr(feature = "debug", korangar_debug::profile)]
@@ -203,31 +332,10 @@ impl InputSystem {
         #[cfg(feature = "debug")] process_mouse: bool,
         #[cfg(feature = "debug")] use_debug_camera: bool,
     ) {
-        let alt_down = self.get_key(KeyCode::AltLeft).down();
-        let control_down = self.get_key(KeyCode::ControlLeft).down();
+        let control_down = self.control_down();
 
         if self.get_key(KeyCode::Escape).pressed() {
             events.push(InputEvent::ToggleMenuWindow);
-        }
-
-        if alt_down && self.get_key(KeyCode::KeyE).pressed() {
-            events.push(InputEvent::ToggleInventoryWindow);
-        }
-
-        if alt_down && self.get_key(KeyCode::KeyS).pressed() {
-            events.push(InputEvent::ToggleSkillTreeWindow);
-        }
-
-        if alt_down && self.get_key(KeyCode::KeyA).pressed() {
-            events.push(InputEvent::ToggleStatsWindow);
-        }
-
-        if alt_down && self.get_key(KeyCode::KeyZ).pressed() {
-            events.push(InputEvent::ToggleFriendListWindow);
-        }
-
-        if alt_down && self.get_key(KeyCode::KeyQ).pressed() {
-            events.push(InputEvent::ToggleEquipmentWindow);
         }
 
         if control_down && self.get_key(KeyCode::KeyS).pressed() {
@@ -236,10 +344,6 @@ impl InputSystem {
 
         if control_down && self.get_key(KeyCode::KeyI).pressed() {
             events.push(InputEvent::ToggleInterfaceSettingsWindow);
-        }
-
-        if control_down && self.get_key(KeyCode::KeyG).pressed() {
-            events.push(InputEvent::ToggleGraphicsSettingsWindow);
         }
 
         if control_down && self.get_key(KeyCode::KeyA).pressed() {
@@ -254,50 +358,14 @@ impl InputSystem {
             events.push(InputEvent::CloseTopWindow);
         }
 
-        // The first nine emotions, matching the Alt + 1-9 binds of the
-        // official client.
-        const EMOTION_KEYS: [KeyCode; 9] = [
-            KeyCode::Digit1,
-            KeyCode::Digit2,
-            KeyCode::Digit3,
-            KeyCode::Digit4,
-            KeyCode::Digit5,
-            KeyCode::Digit6,
-            KeyCode::Digit7,
-            KeyCode::Digit8,
-            KeyCode::Digit9,
-        ];
-
-        for (emotion, key_code) in EMOTION_KEYS.into_iter().enumerate() {
-            if alt_down && self.get_key(key_code).pressed() {
-                events.push(InputEvent::SendEmotion { emotion: emotion as u8 });
-            }
+        #[cfg(feature = "debug")]
+        let shift_down = self.get_key(KeyCode::ShiftLeft).down() || self.get_key(KeyCode::ShiftRight).down();
+        self.push_bindings(events, false);
+        // w3-r25-minimap: Tab without Ctrl toggles the world map's Monster check box (0x63E2FE, a no-op while the world
+        // map is closed).
+        if !control_down && !self.alt_down() && self.get_key(KeyCode::Tab).pressed() {
+            events.push(InputEvent::Minimap(crate::features::minimap::MinimapInput::ToggleMonster));
         }
-
-        if self.get_key(KeyCode::KeyJ).pressed() {
-            events.push(InputEvent::CastSkill { slot: HotbarSlot(0) });
-        }
-
-        if self.get_key(KeyCode::KeyJ).released() {
-            events.push(InputEvent::StopSkill { slot: HotbarSlot(0) });
-        }
-
-        if self.get_key(KeyCode::KeyL).pressed() {
-            events.push(InputEvent::CastSkill { slot: HotbarSlot(1) });
-        }
-
-        if self.get_key(KeyCode::KeyL).released() {
-            events.push(InputEvent::StopSkill { slot: HotbarSlot(1) });
-        }
-
-        if self.get_key(KeyCode::KeyU).pressed() {
-            events.push(InputEvent::CastSkill { slot: HotbarSlot(2) });
-        }
-
-        if self.get_key(KeyCode::KeyU).released() {
-            events.push(InputEvent::StopSkill { slot: HotbarSlot(2) });
-        }
-
         #[cfg(feature = "debug")]
         if control_down && self.get_key(KeyCode::KeyM).pressed() {
             events.push(InputEvent::ToggleMapsWindow);
@@ -308,8 +376,15 @@ impl InputSystem {
             events.push(InputEvent::ToggleClientStateInspectorWindow);
         }
 
+        // Ctrl+G and Ctrl+R are original bindings (clan, mercenary): these Korangar windows moved to Ctrl+Shift.
+
         #[cfg(feature = "debug")]
-        if control_down && self.get_key(KeyCode::KeyR).pressed() {
+        if control_down && shift_down && self.get_key(KeyCode::KeyG).pressed() {
+            events.push(InputEvent::ToggleGraphicsSettingsWindow);
+        }
+
+        #[cfg(feature = "debug")]
+        if control_down && shift_down && self.get_key(KeyCode::KeyR).pressed() {
             events.push(InputEvent::ToggleRenderOptionsWindow);
         }
 
@@ -371,5 +446,33 @@ impl InputSystem {
         }
 
         self.input_buffer.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicU64;
+
+    use ragnarok_packets::ClientTick;
+    use winit::event::{ElementState, MouseButton};
+
+    #[test]
+    fn right_release_in_the_same_frame_as_the_left_release() {
+        // UIWindowMgr 0x63F820 handles both releases in one pass: the right one (0x63FED6), then the left (0x63FEEA).
+        let mut input = super::InputSystem::new(Arc::new(AtomicU64::new(0)));
+        input.update_mouse_buttons(MouseButton::Left, ElementState::Pressed);
+        input.update_mouse_buttons(MouseButton::Right, ElementState::Pressed);
+        assert!(!input.update_delta(ClientTick(0)).right_mouse_button_released);
+        input.update_mouse_buttons(MouseButton::Left, ElementState::Released);
+        input.update_mouse_buttons(MouseButton::Right, ElementState::Released);
+        let report = input.update_delta(ClientTick(1000));
+        assert!(report.mouse_button_released && report.right_mouse_button_released);
+        // A left release alone is not a right release.
+        input.update_mouse_buttons(MouseButton::Left, ElementState::Pressed);
+        input.update_delta(ClientTick(2000));
+        input.update_mouse_buttons(MouseButton::Left, ElementState::Released);
+        let report = input.update_delta(ClientTick(3000));
+        assert!(report.mouse_button_released && !report.right_mouse_button_released);
     }
 }

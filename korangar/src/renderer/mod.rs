@@ -11,10 +11,13 @@ use std::sync::Arc;
 #[cfg(feature = "debug")]
 use cgmath::Point3;
 pub use effect::EffectRenderer;
-#[cfg(feature = "debug")]
+#[cfg(feature = "mcp")]
+pub use effect::exe_str_corners;
+#[cfg(test)]
+pub use effect::exe_str_aim;
 pub use game_interface::AlignHorizontal;
-pub use game_interface::GameInterfaceRenderer;
-pub use interface::{InterfaceRenderer, LayoutExt};
+pub use game_interface::{GameInterfaceRenderer, balloon_rects, balloon_size};
+pub use interface::{InterfaceRenderer, LayoutExt, TextureRegion};
 #[cfg(feature = "debug")]
 pub use marker::DebugMarkerRenderer;
 

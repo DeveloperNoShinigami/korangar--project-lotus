@@ -19,7 +19,13 @@ pub struct RenderInstruction<'a> {
     pub picker_position: ScreenPosition,
     pub uniforms: Uniforms,
     pub indicator: Option<IndicatorInstruction>,
+    pub ground_quads: &'a [GroundQuadInstruction],
+    /// The map's RSW byte is 1: the ground quads take the two passes of the
+    /// alpha list flush (0x4EA558).
+    pub two_pass_alpha: bool,
     pub interface: &'a [InterfaceRectangleInstruction],
+    /// The `interface` range of each window and whether it is colour keyed.
+    pub interface_windows: &'a [(std::ops::Range<usize>, bool)],
     /// Between 3D world and effects.
     pub bottom_layer_rectangles: &'a [RectangleInstruction],
     /// Between effects and interface.
@@ -221,6 +227,11 @@ pub enum InterfaceRectangleInstruction {
         corner_diameter: CornerDiameter,
         texture: Arc<Texture>,
         smooth: bool,
+        /// The exe's bitmap mode (0x9F3A60) plus one, 0 for none: 1 is mode 0, grey max((r+g+b)/3, 120) (rectangle
+        /// type 5); 2 is mode 1, grey max((r+g+b)/3, 100) with red 200 (rectangle type 6).
+        grey: u8,
+        /// Horizontally mirrored (ACT layer `mirror_on`).
+        mirror: bool,
     },
     Sdf {
         screen_position: ScreenPosition,
@@ -255,6 +266,17 @@ pub struct IndicatorInstruction {
     pub lower_left: Point3<f32>,
     pub lower_right: Point3<f32>,
     pub color: Color,
+}
+
+/// A textured quad on the ground (navigation arrows / marker, w3-r25-minimap).
+#[derive(Clone, Debug)]
+pub struct GroundQuadInstruction {
+    /// World-space corners with uv (0,0), (1,0), (0,1), (1,1).
+    pub corners: [Point3<f32>; 4],
+    pub color: Color,
+    pub texture: Arc<Texture>,
+    /// World units toward the camera (0.1000061 for the arrows, 0 for the marker).
+    pub depth_offset: f32,
 }
 
 pub struct ModelBatch {
@@ -308,6 +330,9 @@ pub struct EffectInstruction {
     pub source_blend_factor: BlendFactor,
     pub destination_blend_factor: BlendFactor,
     pub texture: Arc<Texture>,
+    /// Clip space depth of the corners (top left, bottom left, top right, bottom right) for a quad that is depth tested against
+    /// the forward depth buffer (the client draws some particle lists with ZENABLE on); `None` draws over everything.
+    pub depth: Option<[f32; 4]>,
 }
 
 #[cfg(feature = "debug")]

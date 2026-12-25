@@ -2,6 +2,7 @@
 #![cfg_attr(feature = "interface", feature(impl_trait_in_assoc_type))]
 
 pub mod handler;
+mod feature_packets;
 mod position;
 
 use std::net::Ipv4Addr;
@@ -14,6 +15,7 @@ pub use ragnarok_macros::{CharacterServer, ClientPacket, LoginServer, MapServer,
 #[cfg(not(feature = "derive"))]
 use ragnarok_macros::{CharacterServer, ClientPacket, LoginServer, MapServer, Packet, ServerPacket};
 
+pub use self::feature_packets::*;
 pub use self::position::{Direction, WorldPosition, WorldPosition2};
 
 // To make proc macros work in korangar_interface.
@@ -209,7 +211,11 @@ pub struct InventoryIndex(pub u16);
 
 impl FromBytes for InventoryIndex {
     fn from_bytes(byte_reader: &mut ByteReader) -> ConversionResult<Self> {
-        u16::from_bytes(byte_reader).map(|raw| Self(raw - 2))
+        // An index below 2 cannot come from a well-formed packet: report it instead of panicking on network data.
+        let raw = u16::from_bytes(byte_reader)?;
+        raw.checked_sub(2)
+            .map(Self)
+            .ok_or_else(|| ConversionError::from_message("inventory index below 2"))
     }
 }
 
@@ -408,9 +414,36 @@ pub struct LoginFailedPacket {
 #[header(0x0840)]
 #[variable_length]
 pub struct MapServerUnavailablePacket {
-    #[length_remaining]
-    pub unknown: String,
+    /// 20 byte entries (kro_c1.exe receive handler 0x00821945): status (0 = a map server was found) and the 16 byte map name.
+    #[repeating_remaining]
+    pub data: Vec<u8>,
 }
+
+impl MapServerUnavailablePacket {
+    /// The size of one entry; a rest that is not a multiple of it gives the box "mismatch MapState size(size = 20)"
+    /// (0x00821962, `div 0x14`, the remainder is tested).
+    pub const ENTRY_SIZE: usize = 20;
+
+    /// The usable entries (status 0) as (place in the packet, map name), the places counted over all entries
+    /// (0x008219D0..0x00821A3A keep the original index); `Err` for a size that is no multiple of 20.
+    pub fn usable_maps(&self) -> Result<Vec<(u8, String)>, usize> {
+        if self.data.len() % Self::ENTRY_SIZE != 0 {
+            return Err(Self::ENTRY_SIZE);
+        }
+        Ok(self
+            .data
+            .chunks_exact(Self::ENTRY_SIZE)
+            .enumerate()
+            .filter(|(_, entry)| entry[..4] == [0, 0, 0, 0])
+            .map(|(index, entry)| {
+                let name = &entry[4..];
+                let end = name.iter().position(|byte| *byte == 0).unwrap_or(name.len());
+                (index as u8, String::from_utf8_lossy(&name[..end]).into_owned())
+            })
+            .collect())
+    }
+}
+
 
 #[derive(Debug, Clone, ByteConvertable)]
 #[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
@@ -986,7 +1019,8 @@ impl ToBytes for RegularItemFlags {
 #[derive(Debug, Clone, ByteConvertable, FixedByteSize)]
 #[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
 pub struct RegularItemInformation {
-    pub index: InventoryIndex,
+    /// The raw wire index: inventory index + 2 in inventory and cart lists, storage index + 1 in storage lists.
+    pub index: u16,
     pub item_id: ItemId,
     pub item_type: u8,
     pub amount: u16,
@@ -1037,7 +1071,8 @@ impl ToBytes for EquippableItemFlags {
 #[derive(Debug, Clone, ByteConvertable, FixedByteSize)]
 #[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
 pub struct EquippableItemInformation {
-    pub index: InventoryIndex,
+    /// The raw wire index (see [`RegularItemInformation::index`]).
+    pub index: u16,
     pub item_id: ItemId,
     pub item_type: u8,
     pub equip_position: EquipPosition,
@@ -1211,12 +1246,12 @@ pub enum StatType {
     ActivityPoints(u32),
     TraitPoint(u32),
     MaximumActivityPoints(u32),
-    Power(u32, u32),
-    Stamina(u32, u32),
-    Wisdom(u32, u32),
-    Spell(u32, u32),
-    Concentration(u32, u32),
-    Creativity(u32, u32),
+    Power(i32, i32),
+    Stamina(i32, i32),
+    Wisdom(i32, i32),
+    Spell(i32, i32),
+    Concentration(i32, i32),
+    Creativity(i32, i32),
     PowerStatPointCost(u8),
     StaminaStatPointCost(u8),
     WisdomStatPointCost(u8),
@@ -1291,12 +1326,13 @@ impl FromBytes for StatType {
             55 => u32::from_bytes(byte_reader).map(Self::JobLevel),
             99 => u16::from_bytes(byte_reader)
                 .and_then(|a| Ok(Self::CartInfo(a, u32::from_bytes(byte_reader)?, u32::from_bytes(byte_reader)?))),
-            219 => u32::from_bytes(byte_reader).and_then(|a| Ok(Self::Power(a, u32::from_bytes(byte_reader)?))),
-            220 => u32::from_bytes(byte_reader).and_then(|a| Ok(Self::Stamina(a, u32::from_bytes(byte_reader)?))),
-            221 => u32::from_bytes(byte_reader).and_then(|a| Ok(Self::Wisdom(a, u32::from_bytes(byte_reader)?))),
-            222 => u32::from_bytes(byte_reader).and_then(|a| Ok(Self::Spell(a, u32::from_bytes(byte_reader)?))),
-            223 => u32::from_bytes(byte_reader).and_then(|a| Ok(Self::Concentration(a, u32::from_bytes(byte_reader)?))),
-            224 => u32::from_bytes(byte_reader).and_then(|a| Ok(Self::Creativity(a, u32::from_bytes(byte_reader)?))),
+            // 0x0141 (ZC_COUPLESTATUS: id.L base.L plus.L) carries the traits like the primary stats.
+            219 => weirdly_packed_stat(byte_reader).map(|(base, bonus)| Self::Power(base, bonus)),
+            220 => weirdly_packed_stat(byte_reader).map(|(base, bonus)| Self::Stamina(base, bonus)),
+            221 => weirdly_packed_stat(byte_reader).map(|(base, bonus)| Self::Wisdom(base, bonus)),
+            222 => weirdly_packed_stat(byte_reader).map(|(base, bonus)| Self::Spell(base, bonus)),
+            223 => weirdly_packed_stat(byte_reader).map(|(base, bonus)| Self::Concentration(base, bonus)),
+            224 => weirdly_packed_stat(byte_reader).map(|(base, bonus)| Self::Creativity(base, bonus)),
             225 => u32::from_bytes(byte_reader).map(Self::PhysicalAttack),
             226 => u32::from_bytes(byte_reader).map(Self::SpellMagicAttack),
             227 => u32::from_bytes(byte_reader).map(Self::Resistance),
@@ -1490,6 +1526,29 @@ pub enum StatUpType {
     Intelligence { amount: u8 },
     Dexterity { amount: u8 },
     Luck { amount: u8 },
+    /// The trait stats (POW ~ CRT, ids 219 ~ 224) of the 4th jobs are raised with 0x0B24 (RequestTraitStatUpPacket), not
+    /// 0x00BB; NetworkingSystem::request_stat_up sends the right packet.
+    Power { amount: u8 },
+    Stamina { amount: u8 },
+    Wisdom { amount: u8 },
+    Spell { amount: u8 },
+    Concentration { amount: u8 },
+    Creativity { amount: u8 },
+}
+
+impl StatUpType {
+    /// The (status id, amount) of a trait raise (0x0B24), None for the primary stats (0x00BB).
+    pub fn trait_request(&self) -> Option<(u16, u16)> {
+        match *self {
+            Self::Power { amount } => Some((219, amount as u16)),
+            Self::Stamina { amount } => Some((220, amount as u16)),
+            Self::Wisdom { amount } => Some((221, amount as u16)),
+            Self::Spell { amount } => Some((222, amount as u16)),
+            Self::Concentration { amount } => Some((223, amount as u16)),
+            Self::Creativity { amount } => Some((224, amount as u16)),
+            _ => None,
+        }
+    }
 }
 
 impl FromBytes for StatUpType {
@@ -1523,6 +1582,12 @@ impl ToBytes for StatUpType {
             }
             Self::Luck { amount } => {
                 18u16.to_bytes(byte_writer)?;
+                amount.to_bytes(byte_writer)
+            }
+            // Never written as 0x00BB: the networking layer sends traits as 0x0B24 (see `trait_request`).
+            Self::Power { amount } | Self::Stamina { amount } | Self::Wisdom { amount } | Self::Spell { amount } | Self::Concentration { amount } | Self::Creativity { amount } => {
+                let id = self.trait_request().map_or(0, |(id, _)| id);
+                id.to_bytes(byte_writer)?;
                 amount.to_bytes(byte_writer)
             }
         }
@@ -1562,9 +1627,7 @@ pub struct SwitchCharacterSlotPacket {
     pub origin_slot: u16,
     // TODO: Type this more strongly.
     pub destination_slot: u16,
-    /// 1 instead of default, just in case the sever actually uses this value
-    /// (rAthena does not)
-    #[new_value(1)]
+    /// The slot-change count of the moved character ([info + 0xA6], kro_c1.exe 0x00AA5C32..0x00AA5C7A; rAthena ignores it).
     pub remaining_moves: u16,
 }
 
@@ -1956,6 +2019,15 @@ pub struct UpdateHotkeysPacket {
 pub struct SetHotkeyData1Packet {
     pub slot: HotbarSlot,
     pub hotkey_data: HotkeyData,
+}
+
+/// Ctrl+F12 (exe 0x63F34B): the row the shortcut bar of `tab` is rotated to.
+#[derive(Debug, Clone, Packet, ClientPacket, MapServer)]
+#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
+#[header(0x0B22)]
+pub struct HotkeyRowShiftPacket {
+    pub tab: HotbarTab,
+    pub rowshift: u8,
 }
 
 #[derive(Debug, Clone, Packet, ClientPacket, MapServer)]
@@ -3197,7 +3269,20 @@ pub enum EffectId {
 #[header(0x01F3)]
 pub struct DisplaySpecialEffectPacket {
     pub entity_id: EntityId,
-    pub effect_id: EffectId,
+    pub effect_id: u32,
+}
+
+/// ZC_EQUIPMENT_EFFECT: hat effects of an entity. Handler kro_c1.exe 0x7FADA0: aid at +4, on/off byte at +8, then
+/// (len - 9) / 2 u16 entries, each passed to 0x7E6530 as status 0x37F (hat effect id = 0x950 + entry).
+#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
+#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
+#[header(0x0A3B)]
+#[variable_length]
+pub struct EquipmentEffectPacket {
+    pub entity_id: EntityId,
+    pub enabled: u8,
+    #[repeating_remaining]
+    pub effects: Vec<u16>,
 }
 
 #[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
@@ -3682,7 +3767,7 @@ bitflags::bitflags! {
         const RIGTH_ACCESSORY = 128;
         const COSTUME_HEAD_TOP = 1024;
         const COSTUME_HEAD_MIDDLE = 2048;
-        const COSTUME_HEAD_LOWER = 4196;
+        const COSTUME_HEAD_LOWER = 4096;
         const COSTUME_GARMENT = 8192;
         const AMMO = 32768;
         const SHADOW_ARMOR = 65536;
@@ -3748,8 +3833,11 @@ pub struct EquipAmmunitionPacket {
     pub inventory_index: InventoryIndex,
 }
 
+/// `ZC_ACTION_FAILURE` (0x013B) carries the type as a `u16`; with the default one byte the reader stopped one byte
+/// short and every packet behind it in the same read was misparsed.
 #[derive(Debug, Clone, ByteConvertable)]
 #[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
+#[numeric_type(u16)]
 pub enum AmmunitionActionType {
     EquipProperAmmunitionFirst,
     WeightLimitExceeded1,
@@ -3876,6 +3964,91 @@ pub struct StartUseSkillPacket {
 #[header(0x0B11)]
 pub struct EndUseSkillPacket {
     pub skill_id: SkillId,
+}
+
+/// Skill use acknowledgement of the oldest packet version (`ZC_USESKILL_ACK`, 24 bytes); the kro_c1.exe handler 0x7A0570 sends 0x013E
+/// down the same path as 0x07FB (`0x816080`).
+#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
+#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
+#[header(0x013E)]
+pub struct UseSkillAckLegacyPacket {
+    pub source_entity: EntityId,
+    pub destination_entity: EntityId,
+    pub position: TilePosition,
+    pub skill_id: SkillId,
+    pub element: u32,
+    pub delay_time: u32,
+}
+
+/// Skill use acknowledgement of newer rAthena packet versions (`ZC_USESKILL_ACK3`);
+/// `0x07FB` without the trailing attack motion is used by older ones.
+#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
+#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
+#[header(0x0B1A)]
+pub struct UseSkillAckPacket {
+    pub source_entity: EntityId,
+    pub destination_entity: EntityId,
+    pub position: TilePosition,
+    pub skill_id: SkillId,
+    pub element: u32,
+    pub delay_time: u32,
+    pub disposable: u8,
+    pub attack_motion: u32,
+}
+
+/// HP of a party member (`ZC_NOTIFY_HP_TO_GROUPM`, also sent to GM accounts).
+#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
+#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
+#[header(0x080E)]
+pub struct PartyMemberHealthPacket {
+    pub account_id: AccountId,
+    pub health_points: u32,
+    pub maximum_health_points: u32,
+}
+
+/// Job and level of a party member (`ZC_NOTIFY_MEMBERINFO_TO_GROUPM`).
+#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
+#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
+#[header(0x0ABD)]
+pub struct PartyMemberInfoPacket {
+    pub account_id: AccountId,
+    pub job_id: u16,
+    pub level: u16,
+}
+
+/// Guild overview sent when entering the map (`ZC_GUILD_INFO`).
+#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
+#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
+#[header(0x0B7B)]
+pub struct GuildInfoPacket {
+    pub guild_id: u32,
+    pub level: u32,
+    pub member_count: u32,
+    pub maximum_member_count: u32,
+    pub average_level: u32,
+    pub experience: u32,
+    pub maximum_experience: u32,
+    pub points: u32,
+    pub honor: u32,
+    pub virtue: u32,
+    pub emblem_version: u32,
+    #[length(24)]
+    pub guild_name: String,
+    #[length(16)]
+    pub manage_land: String,
+    pub zeny: u32,
+    pub master_character_id: u32,
+    #[length(24)]
+    pub master_name: String,
+}
+
+/// Corrects the position of an entity (`ZC_FIXPOS`).
+#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
+#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
+#[header(0x01EB)]
+pub struct FixEntityPositionPacket {
+    pub entity_id: EntityId,
+    pub position: TilePosition,
 }
 
 #[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
@@ -4127,108 +4300,6 @@ pub struct NotifyGroundSkillPacket {
 #[header(0x0120)]
 pub struct SkillUnitDisappearPacket {
     pub entity_id: EntityId,
-}
-
-#[derive(Debug, Clone, ByteConvertable, FixedByteSize)]
-#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
-pub struct Friend {
-    pub account_id: AccountId,
-    pub character_id: CharacterId,
-    #[length(24)]
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Packet, ClientPacket, MapServer)]
-#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
-#[header(0x0202)]
-pub struct AddFriendPacket {
-    #[length(24)]
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Packet, ClientPacket, MapServer)]
-#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
-#[header(0x0203)]
-pub struct RemoveFriendPacket {
-    pub account_id: AccountId,
-    pub character_id: CharacterId,
-}
-
-#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
-#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
-#[header(0x020A)]
-pub struct NotifyFriendRemovedPacket {
-    pub account_id: AccountId,
-    pub character_id: CharacterId,
-}
-
-#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
-#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
-#[header(0x0201)]
-#[variable_length]
-pub struct FriendListPacket {
-    #[repeating_remaining]
-    pub friend_list: Vec<Friend>,
-}
-
-#[derive(Debug, Clone, ByteConvertable)]
-#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
-pub enum OnlineState {
-    Online,
-    Offline,
-}
-
-#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
-#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
-#[header(0x0206)]
-pub struct FriendOnlineStatusPacket {
-    pub account_id: AccountId,
-    pub character_id: CharacterId,
-    pub state: OnlineState,
-    #[length(24)]
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
-#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
-#[header(0x0207)]
-pub struct FriendRequestPacket {
-    pub requestee: Friend,
-}
-
-#[derive(Debug, Clone, ByteConvertable)]
-#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
-#[numeric_type(u32)]
-pub enum FriendRequestResponse {
-    Reject,
-    Accept,
-}
-
-#[derive(Debug, Clone, Packet, ClientPacket, MapServer)]
-#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
-#[header(0x0208)]
-pub struct FriendRequestResponsePacket {
-    pub account_id: AccountId,
-    pub character_id: CharacterId,
-    pub response: FriendRequestResponse,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, ByteConvertable)]
-#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
-#[numeric_type(u16)]
-pub enum FriendRequestResult {
-    Accepted,
-    Rejected,
-    OwnFriendListFull,
-    OtherFriendListFull,
-}
-
-#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
-#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
-#[header(0x0209)]
-pub struct FriendRequestResultPacket {
-    pub result: FriendRequestResult,
-    pub friend: Friend,
 }
 
 #[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
@@ -4526,6 +4597,13 @@ pub struct UpdateSkillPacket {
     pub attack_range: AttackRange,
     // TODO: bool,
     pub upgradable: u8,
+}
+
+#[derive(Debug, Clone, Packet, ServerPacket, MapServer)]
+#[cfg_attr(feature = "interface", derive(rust_state::RustState, korangar_interface::element::StateElement))]
+#[header(0x0111)]
+pub struct AddSkillPacket {
+    pub skill_information: SkillInformation,
 }
 
 #[derive(Debug, Clone, Packet, ServerPacket, MapServer)]

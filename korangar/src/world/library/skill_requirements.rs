@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use hashbrown::{HashMap, HashSet};
 use mlua::Lua;
 use ragnarok_packets::{JobId, SkillId, SkillLevel};
@@ -142,6 +144,10 @@ fn merge_required_for(
 
     fully_evaluated.insert(key);
 }
+
+/// What a skill the client table does not list requires: nothing. The server decides which skill ids exist (new skills,
+/// gear and mod skills), so a missing entry must never end the client.
+static NO_REQUIREMENTS: LazyLock<SkillListRequirements> = LazyLock::new(SkillListRequirements::default);
 
 /// Skill requirements, including skills required for this skill to be leveled
 /// and skills that require this skill to be leveled.
@@ -370,6 +376,31 @@ impl Table for SkillListRequirements {
     where
         Self: Sized,
     {
-        Self::try_get(library, key).expect("incomplete skill tree")
+        Self::try_get(library, key).unwrap_or(&*NO_REQUIREMENTS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_skill_the_client_table_lacks_requires_nothing() {
+        // MT_RUSH_STRIKE 6506 stands for every server skill id without a table entry (gear and mod skills).
+        let library = Library {
+            job_identity_table: Default::default(),
+            item_info_table: Default::default(),
+            map_sky_data_table: Default::default(),
+            skill_information_table: Default::default(),
+            skill_requirements_table: Default::default(),
+            skill_tree_table: Default::default(),
+            baby_job_table: Default::default(),
+            sprite_names_table: Default::default(),
+            sprite_layers_table: Default::default(),
+            state_icon_table: Default::default(),
+            emotion_list: Default::default(),
+        };
+        let requirements = SkillListRequirements::get(&library, SkillListKey::jobless(SkillId(6506)));
+        assert!(requirements.required_skills.is_empty() && requirements.required_for_skills.is_empty());
     }
 }

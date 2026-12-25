@@ -9,6 +9,8 @@
 //!
 //! `dav1d-rs` is also licensed under MIT.
 
+/// Native decoder for the Bink 1 videos of the original client.
+pub mod bink;
 /// Implements the IVF file format.
 pub mod ivf;
 

@@ -1,0 +1,10 @@
+# Items (R3, w2-r03-items): item use, drop, identify, card compounding, merge, equip switch, expansion, weight.
+name = "items"
+type_name = "Items"
+window_classes = ["ItemPick", "ItemInfo", "ItemConfirm", "ItemParamChange"]
+network_event = true
+input_event = true
+mcp_ops = true
+packets = "items"
+claims = ["0x01C8","0x0439","0x0363","0x0177","0x0178","0x0179","0x017A","0x017B","0x017C","0x017D","0x0A35","0x0294","0x02D3","0x02D8","0x02D9","0x02DA","0x07E3","0x07E4","0x0907","0x0908","0x096D","0x096E","0x096F","0x0974","0x0A97","0x0A98","0x0A99","0x0A9A","0x0A9B","0x0A9C","0x0A9D","0x0ACE","0x0B14","0x0B15","0x0B16","0x0B17","0x0B18","0x0B19","0x0BAD","0x0BAE","0x0B43","0x0BAF","0x013A","0x013C","0x0ADE"]
+takes_over_noops = ["CriticalWeightUpdatePacket","EquipAmmunitionPacket","EquippableSwitchItemListPacket","UpdateAttackRangePacket","UpdateConfigurationPacket","UpdateShowEquipPacket"]

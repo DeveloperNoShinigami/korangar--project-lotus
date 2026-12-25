@@ -1,0 +1,11 @@
+# Mercenary + elemental (w4-r21-merc-elemental): 0x029B / 0x02A2 / 0x029D mercenary record, skills and updates, 0x029F
+# command (info / dismiss), 0x081D / 0x081E elemental record (no window in the exe), UIMerInfoWnd 0x7D (Ctrl+R) and its
+# skill window 0x7E. 0x0233 (mercenary attack command) belongs to w4-r20-homunculus and is wired after it integrates.
+name = "mercenary"
+type_name = "Mercenary"
+window_classes = ["Mercenary", "MercenarySkills", "MercenaryConfirm"]
+network_event = true      # NetworkEvent::Mercenary(MercenaryEvent), handler in network.rs
+input_event = true        # InputEvent::Mercenary(MercenaryInput), handler in input.rs
+mcp_ops = true            # Op::Mercenary(MercenaryOp), tool kg_mercenary / kg_elemental in mcp/tools/mercenary.rs
+packets = "mercenary"
+claims = ["0x029B","0x029D","0x029F","0x02A2","0x081D","0x081E"]

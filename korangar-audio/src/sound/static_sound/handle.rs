@@ -14,4 +14,12 @@ impl StaticSoundHandle {
     pub(crate) fn state(&self) -> PlaybackState {
         self.shared.state()
     }
+
+    /// Returns the play position in seconds (the whole played length once the
+    /// sound stopped).
+    #[cfg(feature = "debug")]
+    #[must_use]
+    pub(crate) fn position(&self) -> f64 {
+        self.shared.position()
+    }
 }

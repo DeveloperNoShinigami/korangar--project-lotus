@@ -1,0 +1,12 @@
+# Homunculus (w4-r20-homunculus): info 0x0BA4 / 0x0BA5, state 0x0230, feed 0x022F / 0x022D, skills 0x0235 / 0x0239, rename
+# 0x0231, move 0x0232, attack 0x0233, move to master 0x0234; the info window (homuninfo_bg 280 x 180, UIHomunInfoWnd ctor
+# 0xA55xxx) and the skill list window (MSI 0x3A9).
+name = "homunculus"
+type_name = "Homunculus"
+window_classes = ["Homunculus", "HomunculusSkill", "HomunculusConfirm"]
+network_event = true      # NetworkEvent::Homunculus(HomunculusEvent), handler in network.rs
+input_event = true        # InputEvent::Homunculus(HomunculusInput), handler in input.rs
+mcp_ops = true            # Op::Homunculus(HomunculusOp), tool kg_homunculus in mcp/tools/homunculus.rs
+packets = "homunculus"
+claims = ["0x022D","0x022F","0x0230","0x0231","0x0233","0x0234","0x0235","0x0239","0x0BA4","0x0BA5"]
+takes_over_noops = []

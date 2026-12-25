@@ -1,0 +1,10 @@
+# Pushcart (R14/F-08, w3-r14-cart-vending).
+name = "cart"
+type_name = "Cart"
+window_classes = ["Cart", "CartQuantity", "SelectCart"]
+network_event = true      # NetworkEvent::Cart(CartEvent), handler in network.rs
+input_event = true        # InputEvent::Cart(CartInput), handler in input.rs
+mcp_ops = true            # Op::Cart(CartOp), tools in mcp/tools/cart.rs
+packets = "cart"          # ragnarok-packets/src/feature_packets/cart.rs
+# C2S 0x0126 0x0127 0x0128 0x0129 0x01AF 0x0980; S2C 0x0121 0x0125 0x012B 0x012C 0x0B45 0x097F (+ lists 0x0B08..0x0B0B type 1).
+takes_over_noops = []

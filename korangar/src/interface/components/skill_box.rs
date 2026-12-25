@@ -94,6 +94,8 @@ pub struct SkillBox<A, B> {
     handler: SkillBoxHandler<A>,
     level_display: LevelDisplay,
     source: SkillSource,
+    /// Original skin: the slot fills its `at(..)` area over the window art (no dark box, no level text).
+    skin: bool,
 }
 
 impl<A, B> SkillBox<A, B>
@@ -104,13 +106,14 @@ where
     /// This function is supposed to be called from a component macro
     /// and not intended to be called manually.
     #[inline(always)]
-    pub fn component_new(learnable_skill_path: A, learned_skill_path: B, source: SkillSource) -> Self {
+    pub fn component_new(learnable_skill_path: A, learned_skill_path: B, source: SkillSource, skin: bool) -> Self {
         Self {
             learnable_skill_path,
             learned_skill_path,
             handler: SkillBoxHandler::new(learnable_skill_path, source),
             level_display: LevelDisplay::default(),
             source,
+            skin,
         }
     }
 }
@@ -129,7 +132,10 @@ where
         resolvers: &mut dyn Resolvers<ClientState>,
     ) -> Self::LayoutInfo {
         with_single_resolver(resolvers, |resolver| {
-            let area = resolver.with_height(40.0);
+            let area = match self.skin {
+                true => crate::interface::skin::components::whole_area(resolver),
+                false => resolver.with_height(40.0),
+            };
 
             if let Some(learnable_skill) = state.try_get(&self.learnable_skill_path) {
                 self.level_display.update(learnable_skill.maximum_level);
@@ -165,13 +171,24 @@ where
             false => Color::rgb_u8(40, 40, 40),
         };
 
-        layout.add_rectangle(
-            layout_info.area,
-            CornerDiameter::uniform(20.0),
-            background_color,
-            Color::rgba_u8(0, 0, 0, 100),
-            ShadowPadding::diagonal(2.0, 5.0),
-        );
+        match self.skin {
+            // The original slot: the art is the window background, a hovered slot is tinted #b5ffb5.
+            true if is_hovered => layout.add_rectangle(
+                layout_info.area,
+                CornerDiameter::uniform(0.0),
+                Color::rgba_u8(0xb5, 0xff, 0xb5, 128),
+                Color::TRANSPARENT,
+                ShadowPadding::uniform(0.0),
+            ),
+            true => {}
+            false => layout.add_rectangle(
+                layout_info.area,
+                CornerDiameter::uniform(20.0),
+                background_color,
+                Color::rgba_u8(0, 0, 0, 100),
+                ShadowPadding::diagonal(2.0, 5.0),
+            ),
+        }
 
         if is_drop_target {
             let color = match is_hovered {
@@ -216,6 +233,10 @@ where
 
                 struct SkillBoxTooltip;
                 layout.add_tooltip(&learnable_skill.skill_name, SkillBoxTooltip.tooltip_id());
+            }
+
+            if self.skin {
+                return;
             }
 
             layout.add_text(

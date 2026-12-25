@@ -71,6 +71,11 @@ impl Surface {
         let present_mode_info = PresentModeInfo::from_adapter(adapter, &surface);
 
         config.format = surfaces_formats.first().copied().expect("not surface formats found");
+
+        // Allow reading the swapchain image back for screenshots (MCP, Screenshot Trade).
+        if surface.get_capabilities(adapter).usages.contains(wgpu::TextureUsages::COPY_SRC) {
+            config.usage |= wgpu::TextureUsages::COPY_SRC;
+        }
         config.desired_maximum_frame_latency = match triple_buffering {
             true => 2,
             false => 1,

@@ -2,8 +2,8 @@ mod rectangle;
 
 pub(crate) use rectangle::InterfaceRectangleDrawer;
 use wgpu::{
-    BindGroupLayout, Color, CommandEncoder, Device, LoadOp, Operations, Queue, RenderPass, RenderPassColorAttachment, RenderPassDescriptor,
-    StoreOp, TextureFormat,
+    BindGroupLayout, Color, CommandEncoder, Device, LoadOp, Operations, Queue, RenderPass, RenderPassColorAttachment,
+    RenderPassDepthStencilAttachment, RenderPassDescriptor, StoreOp, TextureFormat,
 };
 
 use super::{BindGroupCount, ColorAttachmentCount, DepthAttachmentCount, RenderPassContext};
@@ -14,17 +14,22 @@ const PASS_NAME: &str = "interface render pass";
 
 pub(crate) struct InterfaceRenderPassContext {
     interface_texture_format: TextureFormat,
+    depth_texture_format: TextureFormat,
 }
 
-impl RenderPassContext<{ BindGroupCount::One }, { ColorAttachmentCount::One }, { DepthAttachmentCount::None }>
+impl RenderPassContext<{ BindGroupCount::One }, { ColorAttachmentCount::One }, { DepthAttachmentCount::One }>
     for InterfaceRenderPassContext
 {
     type PassData<'data> = ();
 
     fn new(_device: &Device, _queue: &Queue, _texture_loader: &TextureLoader, global_context: &GlobalContext) -> Self {
         let interface_texture_format = global_context.interface_buffer_texture.get_format();
+        let depth_texture_format = global_context.interface_depth_texture.get_format();
 
-        Self { interface_texture_format }
+        Self {
+            interface_texture_format,
+            depth_texture_format,
+        }
     }
 
     fn create_pass<'encoder>(
@@ -44,7 +49,15 @@ impl RenderPassContext<{ BindGroupCount::One }, { ColorAttachmentCount::One }, {
                     store: StoreOp::Store,
                 },
             })],
-            depth_stencil_attachment: None,
+            // Cleared to 0.0: no window's colour key marks yet (`layer_depth` is never 0.0).
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: global_context.interface_depth_texture.get_texture_view(),
+                depth_ops: Some(Operations {
+                    load: LoadOp::Clear(0.0),
+                    store: StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
@@ -63,7 +76,7 @@ impl RenderPassContext<{ BindGroupCount::One }, { ColorAttachmentCount::One }, {
         [self.interface_texture_format]
     }
 
-    fn depth_attachment_output_format(&self) -> [TextureFormat; 0] {
-        []
+    fn depth_attachment_output_format(&self) -> [TextureFormat; 1] {
+        [self.depth_texture_format]
     }
 }

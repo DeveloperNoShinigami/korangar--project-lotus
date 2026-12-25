@@ -22,4 +22,8 @@ impl std::fmt::Debug for FileNotFoundError {
 pub trait FileLoader: Send + Sync + 'static {
     /// Returns the file content of the requested file.
     fn get(&self, path: &str) -> Result<Vec<u8>, FileNotFoundError>;
+
+    /// Tells the user that a resource could not be loaded, as the original client does (kro_c1.exe 0x5008E0).
+    /// Loaders without such a report do nothing.
+    fn report_load_failure(&self, _path: &str) {}
 }

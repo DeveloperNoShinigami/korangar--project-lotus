@@ -1,5 +1,5 @@
 # Requirements
-In order to run the client, you will need to get the `data.grf` and `rdata.grf` from the official kRO client. Place them both inside the `korangar` directory (`korangar/korangar`) and start the client using the commands shown in the (Installation)[Installation.md] section, swapping out `build` for `run`. For example:
+In order to run the client, you need original game files and have to tell Korangar where they are: see [Game files you need](../README.md#game-files-you-need). Then start the client using the commands shown in the (Installation)[Installation.md] section, swapping out `build` for `run`. For example:
 
 ```fish
 cargo run --release --features debug

@@ -30,6 +30,28 @@ pub struct NativeArchive {
     file_handle: Mutex<File>,
 }
 
+impl NativeArchive {
+    /// Why [`Archive::from_path`] cannot load the GRF at `path`, judged by its 46 byte header; None when it can try.
+    pub(crate) fn header_problem(path: &Path) -> Option<String> {
+        let mut bytes = vec![0u8; Header::size_in_bytes()];
+        let read = File::open(path).and_then(|mut file| {
+            file.read_exact(&mut bytes)?;
+            file.metadata()
+        });
+        let Ok(metadata) = read else {
+            return Some("cannot be read as a GRF".to_owned());
+        };
+        match Header::from_bytes(&mut ByteReader::without_metadata(&bytes)) {
+            Err(_) => Some("not a GRF of version 0x200".to_owned()),
+            Ok(header) if header.version != 0x200 => Some(format!("GRF version {:#x}, only 0x200 can be read", header.version)),
+            Ok(header) => {
+                let table_end = (Header::size_in_bytes() + AssetTable::size_in_bytes()) as u64 + u64::from(header.file_table_offset);
+                (table_end > metadata.len()).then(|| "incomplete GRF".to_owned())
+            }
+        }
+    }
+}
+
 impl Archive for NativeArchive {
     fn from_path(path: &Path) -> Self {
         #[cfg(feature = "debug")]

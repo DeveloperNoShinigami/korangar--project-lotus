@@ -77,32 +77,53 @@ where
         self.initializing
     }
 
-    pub fn initialize(&mut self, window_size: App::Size, real_size: App::Size) {
-        self.offset = App::Position::new(-real_size.width() / 2.0, -window_size.height() / 4.0);
+    /// `position` is the distance of the window's left edge (centered when `None`) and top edge from the top left of
+    /// the screen; the window sits a quarter of the screen height above the center when `None`.
+    ///
+    /// Anchors store their offset in interface pixels (before the interface scaling), so a saved or centered place keeps
+    /// its meaning when the scaling changes. `window_size` is the screen in screen pixels, `real_size` and `position`
+    /// are in interface pixels (the screen divided by `scaling`).
+    pub fn initialize(&mut self, window_size: App::Size, real_size: App::Size, position: Option<(Option<f32>, f32)>, scaling: f32) {
+        // A window with a default position (the original skin) sits on whole pixels so that its pictures stay sharp.
+        let left = match position {
+            Some((Some(left), _)) => left.round() - window_size.width() / 2.0 / scaling,
+            Some((None, _)) => (-real_size.width() / 2.0).floor(),
+            None => -real_size.width() / 2.0,
+        };
+        let top = position.map_or(-window_size.height() / 4.0 / scaling, |(_, top)| {
+            top.round() - window_size.height() / 2.0 / scaling
+        });
+        self.offset = App::Position::new(left, top);
         self.initializing = false;
     }
 
-    pub fn to_position(&self, window_space: App::Size) -> App::Position {
+    /// Moves the window by `offset` (cascaded windows of one class).
+    pub fn shift(&mut self, offset: f32) {
+        self.offset = App::Position::new(self.offset.left() + offset, self.offset.top() + offset);
+    }
+
+    /// The top left corner of the window in screen pixels (`window_space` is the screen size in screen pixels).
+    pub fn to_position(&self, window_space: App::Size, scaling: f32) -> App::Position {
         let half_width = window_space.width() / 2.0;
         let half_height = window_space.height() / 2.0;
+        let left = self.offset.left() * scaling;
+        let top = self.offset.top() * scaling;
 
         match self.anchor_point {
-            AnchorPoint::Center => App::Position::new(half_width + self.offset.left(), half_height + self.offset.top()),
-            AnchorPoint::TopLeft => App::Position::new(self.offset.left(), self.offset.top()),
-            AnchorPoint::TopCenter => App::Position::new(half_width + self.offset.left(), self.offset.top()),
-            AnchorPoint::TopRight => App::Position::new(window_space.width() + self.offset.left(), self.offset.top()),
-            AnchorPoint::CenterRight => App::Position::new(window_space.width() + self.offset.left(), half_height + self.offset.top()),
-            AnchorPoint::BottomRight => App::Position::new(
-                window_space.width() + self.offset.left(),
-                window_space.height() + self.offset.top(),
-            ),
-            AnchorPoint::BottomCenter => App::Position::new(half_width + self.offset.left(), window_space.height() + self.offset.top()),
-            AnchorPoint::BottomLeft => App::Position::new(self.offset.left(), window_space.height() + self.offset.top()),
-            AnchorPoint::CenterLeft => App::Position::new(self.offset.left(), half_height + self.offset.top()),
+            AnchorPoint::Center => App::Position::new(half_width + left, half_height + top),
+            AnchorPoint::TopLeft => App::Position::new(left, top),
+            AnchorPoint::TopCenter => App::Position::new(half_width + left, top),
+            AnchorPoint::TopRight => App::Position::new(window_space.width() + left, top),
+            AnchorPoint::CenterRight => App::Position::new(window_space.width() + left, half_height + top),
+            AnchorPoint::BottomRight => App::Position::new(window_space.width() + left, window_space.height() + top),
+            AnchorPoint::BottomCenter => App::Position::new(half_width + left, window_space.height() + top),
+            AnchorPoint::BottomLeft => App::Position::new(left, window_space.height() + top),
+            AnchorPoint::CenterLeft => App::Position::new(left, half_height + top),
         }
     }
 
-    pub fn update(&mut self, window_space: App::Size, position: App::Position, window_size: App::Size) {
+    /// Anchors the window at `position` (screen pixels); `window_size` is its size in screen pixels.
+    pub fn update(&mut self, window_space: App::Size, position: App::Position, window_size: App::Size, scaling: f32) {
         let center = (
             Anchor::initialized(
                 AnchorPoint::Center,
@@ -211,6 +232,9 @@ where
         .min_by_key(|(_, distance)| distance.left().abs() as usize + distance.top().abs() as usize)
         .map(|(anchor, _)| anchor)
         .unwrap();
+
+        // The offsets above are in screen pixels, they are stored in interface pixels.
+        self.offset = App::Position::new(self.offset.left() / scaling, self.offset.top() / scaling);
     }
 
     #[allow(clippy::too_many_arguments)]

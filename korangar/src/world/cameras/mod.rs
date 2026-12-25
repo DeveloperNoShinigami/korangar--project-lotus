@@ -122,6 +122,15 @@ pub trait Camera {
         direction(Vector2::new(view_direction.x, view_direction.z))
     }
 
+    /// Camera longitude in degrees as the exe keeps it (`[view+0x30]`, 0 at the default view looking north, set by
+    /// the camera constructor 0x666820 and the reset 0x667E30): the yaw of the view direction. Rounded to 1/1000
+    /// degree so the default camera is exactly 0 (its f32 rotation of 180 degrees leaves a 5e-6 degree remainder).
+    fn longitude(&self) -> f32 {
+        let view_direction = self.view_direction();
+        let degrees = f64::from(view_direction.x).atan2(f64::from(view_direction.z)).to_degrees();
+        ((degrees * 1000.0).round() / 1000.0) as f32
+    }
+
     /// Converts a clip space location (NDC) into screen space coordinates (UV).
     ///                 NDC          UV
     /// Top Left       -1,1         0,0

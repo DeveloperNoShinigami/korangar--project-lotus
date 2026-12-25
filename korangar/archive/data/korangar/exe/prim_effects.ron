@@ -1,0 +1,110 @@
+// Old CEffect particle effects of kro_c1.exe (CRagEffect + CEffectPrim), package w3-e2-prim-engine.
+// Exe facts: work\phase2\exe-facts\effect-engines.md, section "P2 decode (w3-e2-prim-engine)".
+// Units are the client's world units; one tick is 16 ms. Angles are degrees.
+(
+    // 0x7EF530: skills that start an old effect on the caster when the cast starts, before the delay-0 check.
+    cast_start: [
+        // 0x7EF641..0x7EF694: Kyrie Eleison (0x49) turns the caster to the target (0x748960) and sends world msg 0x56 for effect 0x49.
+        (skill: 73, effect: 73),
+    ],
+    // 0x7EF710 (after the lock-on): skills that start an old effect on the caster aimed at the entity target (0x772740).
+    cast_target: [
+        // 0x7EFB0C: skill 0x1EA (Acid Demonstration) -> 0x772740(0x21B): CEffect 539 on the caster, target = the target actor position.
+        (skill: 490, effect: 539),
+    ],
+    effects: [
+        (
+            // Kyrie Eleison: handler 0x6DAF50 (case 0x6FB21B). Life: table 0xE907A0[73] = 250 (0xE908C4), set in 0x6E8C70.
+            id: 73,
+            life: 250,
+            spawns: [
+                (
+                    // 0x6DAF50 at step 0 and 5: type 13 (update 0x696440, render 0x6AA920), texture string 0xD2A928.
+                    kind: Cone,
+                    steps: [0, 5],
+                    texture: "effect\\ring_blue.tga",
+                    life: 20,
+                    life_per_step: -1,
+                    yaw: 180.0,
+                    yaw_per_step: 20.0,
+                    yaw_from_owner: true,
+                    size_a: 3.0,
+                    size_a_speed: 0.5,
+                    // 0xBCF5C28F
+                    size_a_accel: -0.03,
+                    size_b: 8.0,
+                    size_b_speed: 0.5,
+                    size_b_accel: -0.03,
+                    height: 3.5,
+                    alpha: 240.0,
+                    alpha_per_step: -7.0,
+                    // fade start = life - life / 2
+                    fade_at_half_life: true,
+                ),
+                (
+                    // 0x6DAF50 at step 0: type 12 (update 0x6961C0, render 0x6A9810), flags |= 0x200 (no depth test, list +0xDC),
+                    // texture string 0xD2A990.
+                    kind: GroundRing,
+                    steps: [0],
+                    texture: "effect\\ring_yellow.tga",
+                    life: 50,
+                    pitch: 90.0,
+                    radius: 8.0,
+                    radius_speed: 0.7,
+                    // -0.7 / 30 (0xD2A6E8 = 30.0)
+                    radius_accel: -0.023333333,
+                    size_a: 5.0,
+                    switch_tick: 20,
+                    switch_accel: 0.0,
+                    // 0x3DA3D70A
+                    switch_speed: 0.08,
+                    alpha: 45.0,
+                    fade_start: 35,
+                ),
+            ],
+        ),
+        (
+            // Item throw: case 0x6F2946. Life: table 0xE907A0[539] = 300 (0xE9100C).
+            id: 539,
+            life: 300,
+            spawns: [
+                (
+                    // 0x732EB0(0xD2BBF0, mode 0xA): spawn step 5, type 53 (update 0x6A4580, render 0x6B3CF0 via 0x6AE9DB).
+                    // Item icon from the GRF, loaded at run time.
+                    kind: Throw,
+                    steps: [5],
+                    texture: "유저인터페이스\\item\\화염병.bmp",
+                ),
+                (
+                    // 0x732EB0(0xD2BC10, mode 0xB): spawn step 10.
+                    kind: Throw,
+                    steps: [10],
+                    texture: "유저인터페이스\\item\\염산병.bmp",
+                ),
+            ],
+        ),
+    ],
+    // Type 53 (0x732EB0 / 0x6A4580 / 0x6B3CF0) values of modes 0xA and 0xB.
+    throw: (
+        // [0x488] = y - 8 (0xD15B48)
+        start_height: 8.0,
+        // [0x400] = distance / 25 (0xD1D310)
+        speed_divisor: 25.0,
+        // [0x451]: first i < 100 with i * speed > distance
+        max_steps: 100,
+        // [0x468] = 3 (modes other than 2 / 3); the quad corners lie this far from the centre
+        half_size: 3.0,
+        // [0x452] = 9 -> sine arc * 30 (0xD2A6E8) at 0x6A4954
+        arc_height: 30.0,
+        // [0x3EE] += 10 per tick (0x6A47D6)
+        spin_per_tick: 10,
+        // progress > 1.05 (0xD2A698): alpha -= 20 per tick (0x6A48DF)
+        fade_after: 1.05,
+        fade_per_tick: 20,
+        // the afterimages: alpha - 150 (0x6A474C), then - 25 per older slot (0x6A46E2 / 0x6A4658)
+        trail_alpha_drop: 150,
+        trail_alpha_step: 25,
+        // [0x453] = 4 -> colour 255 / 255 / 255 (0x6B4340), destination blend INVSRCALPHA (flag 1, 0x6C3A3C)
+        color: (255, 255, 255),
+    ),
+)

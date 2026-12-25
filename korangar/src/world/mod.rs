@@ -70,4 +70,6 @@ impl<K> ResourceSet<'_, K> {
 pub struct ResourceMetadata {
     pub texture: Option<Arc<Texture>>,
     pub name: String,
+    /// Card slots of the item (`slotCount`), shown as `Name [n]` in the item tooltip.
+    pub slot_count: u8,
 }

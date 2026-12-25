@@ -1,5 +1,6 @@
 mod lighting;
 
+use std::collections::HashMap;
 #[cfg(feature = "debug")]
 use std::collections::HashSet;
 use std::mem::size_of;
@@ -106,6 +107,8 @@ pub struct Map {
     lighting: Lighting,
     water_plane: Option<WaterPlane>,
     tiles: Vec<Tile>,
+    /// Cell types changed at run time by 0x0192 (exe 0x7E1F40 writes the type into the ground cell array, +0x10).
+    cell_overrides: Mutex<HashMap<usize, TileFlags>>,
     sub_meshes: Vec<SubMesh>,
     vertex_buffer: Arc<Buffer<ModelVertex>>,
     index_buffer: Arc<Buffer<u32>>,
@@ -115,8 +118,9 @@ pub struct Map {
     sound_sources: Vec<SoundSource>,
     #[cfg(feature = "debug")]
     effect_sources: Vec<EffectSource>,
-    tile_picker_vertex_buffer: Buffer<TileVertex>,
-    tile_picker_index_buffer: Buffer<u32>,
+    /// None when the map has no walkable cell (nothing to pick).
+    tile_picker_vertex_buffer: Option<Buffer<TileVertex>>,
+    tile_picker_index_buffer: Option<Buffer<u32>>,
     #[cfg(feature = "debug")]
     tile_vertex_buffer: Arc<Buffer<ModelVertex>>,
     #[cfg(feature = "debug")]
@@ -127,6 +131,7 @@ pub struct Map {
     light_source_kdtree: KDTree<LightSourceKey, Sphere>,
     background_music_track_name: Option<String>,
     videos: Mutex<Vec<Video>>,
+    two_pass_alpha: bool,
     #[cfg(feature = "debug")]
     map_data: MapData,
 }
@@ -148,8 +153,8 @@ impl Map {
         light_sources: SimpleSlab<LightSourceKey, LightSource>,
         sound_sources: Vec<SoundSource>,
         #[cfg(feature = "debug")] effect_sources: Vec<EffectSource>,
-        tile_picker_vertex_buffer: Buffer<TileVertex>,
-        tile_picker_index_buffer: Buffer<u32>,
+        tile_picker_vertex_buffer: Option<Buffer<TileVertex>>,
+        tile_picker_index_buffer: Option<Buffer<u32>>,
         #[cfg(feature = "debug")] tile_vertex_buffer: Arc<Buffer<ModelVertex>>,
         #[cfg(feature = "debug")] tile_index_buffer: Arc<Buffer<u32>>,
         #[cfg(feature = "debug")] tile_submeshes: Vec<SubMesh>,
@@ -157,6 +162,7 @@ impl Map {
         light_source_kdtree: KDTree<LightSourceKey, Sphere>,
         background_music_track_name: Option<String>,
         videos: Mutex<Vec<Video>>,
+        two_pass_alpha: bool,
         #[cfg(feature = "debug")] map_data: MapData,
     ) -> Self {
         Self {
@@ -166,6 +172,7 @@ impl Map {
             lighting,
             water_plane,
             tiles,
+            cell_overrides: Mutex::new(HashMap::new()),
             sub_meshes,
             vertex_buffer,
             index_buffer,
@@ -187,6 +194,7 @@ impl Map {
             light_source_kdtree,
             background_music_track_name,
             videos,
+            two_pass_alpha,
             #[cfg(feature = "debug")]
             map_data,
         }
@@ -231,6 +239,95 @@ impl Map {
         self.tiles.get(position.x as usize + position.y as usize * self.width as usize)
     }
 
+    /// Flags of a cell including the run-time changes of 0x0192.
+    fn cell_flags(&self, position: TilePosition) -> Option<TileFlags> {
+        let index = position.x as usize + position.y as usize * self.width as usize;
+        let tile = self.tiles.get(index)?;
+        let overrides = self.cell_overrides.lock().ok()?;
+        Some(overrides.get(&index).copied().unwrap_or(tile.flags))
+    }
+
+    /// 0x0192 (exe 0x7E1F40): stores the cell type of cell (x, y) of the current map; a cell outside the map is ignored.
+    /// The types are those of the GAT (0 walkable, 1 blocked, 2 water, 3 water walkable, 4 water snipable, 5 cliff snipable, 6 cliff).
+    pub fn set_cell_type(&self, position: TilePosition, cell_type: u16) -> bool {
+        let flags = match cell_type {
+            0 => TileFlags::WALKABLE,
+            1 => TileFlags::empty(),
+            2 => TileFlags::WATER,
+            3 => TileFlags::WATER | TileFlags::WALKABLE,
+            4 => TileFlags::WATER | TileFlags::SNIPABLE,
+            5 => TileFlags::CLIFF | TileFlags::SNIPABLE,
+            6 => TileFlags::CLIFF,
+            _ => return false,
+        };
+        if position.x >= self.width || position.y >= self.height {
+            return false;
+        }
+        if let Ok(mut overrides) = self.cell_overrides.lock() {
+            overrides.insert(position.x as usize + position.y as usize * self.width as usize, flags);
+            return true;
+        }
+        false
+    }
+
+    /// Size in gat cells (the minimap, w3-r25-minimap: world +0x110 / +0x114).
+    pub fn cell_size(&self) -> (u16, u16) {
+        (self.width, self.height)
+    }
+
+    /// Ground quads in the two passes of the alpha list flush (0x4EA558: the
+    /// RSW byte of this map is 1).
+    pub fn two_pass_alpha(&self) -> bool {
+        self.two_pass_alpha
+    }
+
+    /// The tile whose ground surface lies under `point` (screen space, 0..1), among the tiles of the tile picker
+    /// (non-empty flags) within `radius` cells of `around`; the one nearest to the camera when several overlap, like
+    /// the depth-tested tile picker.
+    pub fn tile_under_screen_point(&self, camera: &dyn Camera, point: (f32, f32), around: TilePosition, radius: u16) -> Option<TilePosition> {
+        let view_projection = camera.view_projection_matrix();
+        let screen = |position: Point3<f32>| {
+            let clip = view_projection * position.to_homogeneous();
+            (clip.w > 0.0).then(|| camera.clip_to_screen_space(clip))
+        };
+        let inside = |a: cgmath::Vector2<f32>, b: cgmath::Vector2<f32>, c: cgmath::Vector2<f32>| {
+            let edge = |from: cgmath::Vector2<f32>, to: cgmath::Vector2<f32>| {
+                (to.x - from.x) * (point.1 - from.y) - (to.y - from.y) * (point.0 - from.x)
+            };
+            let (first, second, third) = (edge(a, b), edge(b, c), edge(c, a));
+            (first >= 0.0 && second >= 0.0 && third >= 0.0) || (first <= 0.0 && second <= 0.0 && third <= 0.0)
+        };
+
+        let mut nearest: Option<(f32, TilePosition)> = None;
+        for y in around.y.saturating_sub(radius)..=around.y.saturating_add(radius).min(self.height.saturating_sub(1)) {
+            for x in around.x.saturating_sub(radius)..=around.x.saturating_add(radius).min(self.width.saturating_sub(1)) {
+                let position = TilePosition { x, y };
+                let Some(tile) = self.get_tile(position).filter(|tile| !tile.flags.is_empty()) else {
+                    continue;
+                };
+                let (base_x, base_y) = (x as f32 * GAT_TILE_SIZE, y as f32 * GAT_TILE_SIZE);
+                // The picker quad of the tile: triangles (sw, se, nw) and (nw, se, ne).
+                let [Some(southwest), Some(southeast), Some(northwest), Some(northeast)] = [
+                    Point3::new(base_x, tile.southwest_corner_height, base_y),
+                    Point3::new(base_x + GAT_TILE_SIZE, tile.southeast_corner_height, base_y),
+                    Point3::new(base_x, tile.northwest_corner_height, base_y + GAT_TILE_SIZE),
+                    Point3::new(base_x + GAT_TILE_SIZE, tile.northeast_corner_height, base_y + GAT_TILE_SIZE),
+                ]
+                .map(screen) else {
+                    continue;
+                };
+                if inside(southwest, southeast, northwest) || inside(northwest, southeast, northeast) {
+                    let center = Point3::new(base_x + GAT_TILE_SIZE / 2.0, Self::average_tile_height(tile), base_y + GAT_TILE_SIZE / 2.0);
+                    let distance = camera.distance_to(center);
+                    if nearest.is_none_or(|(best, _)| distance < best) {
+                        nearest = Some((distance, position));
+                    }
+                }
+            }
+        }
+        nearest.map(|(_, position)| position)
+    }
+
     pub fn background_music_track_name(&self) -> Option<&str> {
         self.background_music_track_name.as_deref()
     }
@@ -247,16 +344,16 @@ impl Map {
         &self.index_buffer
     }
 
-    pub fn get_tile_picker_vertex_buffer(&self) -> &Buffer<TileVertex> {
-        &self.tile_picker_vertex_buffer
+    pub fn get_tile_picker_vertex_buffer(&self) -> Option<&Buffer<TileVertex>> {
+        self.tile_picker_vertex_buffer.as_ref()
     }
 
     pub fn get_level_bound(&self) -> AABB {
         self.level_bound
     }
 
-    pub fn get_tile_picker_index_buffer(&self) -> &Buffer<u32> {
-        &self.tile_picker_index_buffer
+    pub fn get_tile_picker_index_buffer(&self) -> Option<&Buffer<u32>> {
+        self.tile_picker_index_buffer.as_ref()
     }
 
     pub fn set_ambient_sound_sources(&self, audio_engine: &AudioEngine<GameFileLoader>) {
@@ -496,6 +593,32 @@ impl Map {
                 color,
             });
         }
+    }
+
+    /// The macro reporter's area select (CGameMode 0x77A380): the (2 radius + 1) square of cells around `centre`, clamped to the map,
+    /// as one quad from the outer corners of the four corner cells (exact on flat ground).
+    pub fn render_area_indicator(&self, instruction: &mut Option<IndicatorInstruction>, color: Color, centre: TilePosition, radius: u16) {
+        const OFFSET: f32 = 1.0;
+
+        if centre.x >= self.width || centre.y >= self.height {
+            return;
+        }
+        let low = |value: u16| value.saturating_sub(radius);
+        let high = |value: u16, size: u16| (value + radius).min(size - 1);
+        let corner = |x: u16, y: u16| self.get_tile(TilePosition { x, y });
+        let (x0, y0, x1, y1) = (low(centre.x), low(centre.y), high(centre.x, self.width), high(centre.y, self.height));
+        let (Some(first), Some(second), Some(third), Some(fourth)) = (corner(x0, y0), corner(x1, y0), corner(x0, y1), corner(x1, y1)) else {
+            return;
+        };
+        let (left, right) = (x0 as f32 * GAT_TILE_SIZE, (x1 + 1) as f32 * GAT_TILE_SIZE);
+        let (top, bottom) = (y0 as f32 * GAT_TILE_SIZE, (y1 + 1) as f32 * GAT_TILE_SIZE);
+        *instruction = Some(IndicatorInstruction {
+            upper_left: Point3::new(left, first.southwest_corner_height + OFFSET, top),
+            upper_right: Point3::new(right, second.southeast_corner_height + OFFSET, top),
+            lower_left: Point3::new(left, third.northwest_corner_height + OFFSET, bottom),
+            lower_right: Point3::new(right, fourth.northeast_corner_height + OFFSET, bottom),
+            color,
+        });
     }
 
     #[cfg_attr(feature = "debug", korangar_debug::profile)]
@@ -827,14 +950,15 @@ impl Map {
 
 impl Traversable for Map {
     fn is_walkable(&self, position: TilePosition) -> bool {
-        self.get_tile(position)
-            .map(|tile| tile.flags.contains(TileFlags::WALKABLE))
+        self.cell_flags(position)
+            .map(|flags| flags.contains(TileFlags::WALKABLE))
             .unwrap_or(false)
     }
 
     fn is_snipeable(&self, position: TilePosition) -> bool {
-        self.get_tile(position)
-            .map(|tile| tile.flags.contains(TileFlags::SNIPABLE))
+        self.cell_flags(position)
+            .map(|flags| flags.contains(TileFlags::SNIPABLE))
             .unwrap_or(false)
     }
 }
+

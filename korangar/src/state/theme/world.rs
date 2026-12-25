@@ -44,19 +44,21 @@ pub struct StatusBarTheme {
 impl Default for StatusBarTheme {
     fn default() -> Self {
         Self {
-            background_color: Color::monochrome_u8(40),
-            player_health_color: Color::rgb_u8(67, 163, 83),
-            enemy_health_color: Color::rgb_u8(206, 49, 116),
-            spell_point_color: Color::rgb_u8(0, 129, 163),
+            // Original client life bars (ss-31-c2, 0.6x capture): navy frame, green HP, blue SP, magenta monster HP,
+            // 60 px wide, 3 px rows, no AP row for non-4th jobs.
+            background_color: Color::rgb_u8(40, 47, 113),
+            player_health_color: Color::rgb_u8(10, 255, 24),
+            enemy_health_color: Color::rgb_u8(255, 0, 248),
+            spell_point_color: Color::rgb_u8(23, 68, 220),
             activity_point_color: Color::rgb_u8(218, 145, 81),
-            player_bar_width: 85.0,
+            player_bar_width: 60.0,
             enemy_bar_width: 60.0,
-            health_height: 8.0,
-            enemy_health_height: 6.0,
-            spell_point_height: 4.0,
-            activity_point_height: 4.0,
-            border_size: ScreenSize { width: 2.0, height: 1.0 },
-            gap: 1.0,
+            health_height: 3.0,
+            enemy_health_height: 3.0,
+            spell_point_height: 3.0,
+            activity_point_height: 0.0,
+            border_size: ScreenSize { width: 1.0, height: 1.0 },
+            gap: 0.0,
         }
     }
 }

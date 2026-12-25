@@ -1,0 +1,10 @@
+# Achievements, titles and rankings (w4-r24-achievements): 0x0A23 0x0A24 0x0A25 0x0A26 0x0A2E 0x0A2F, 0x097C 0x097E 0x0AF6.
+name = "achievements"
+type_name = "Achievements"
+window_classes = ["Achievement"]
+network_event = true      # NetworkEvent::Achievements(AchievementsEvent), handler in network.rs
+input_event = true        # InputEvent::Achievements(AchievementsInput), handler in input.rs
+mcp_ops = true            # Op::Achievements(AchievementsOp), tools in mcp/tools/achievements.rs
+packets = "achievements"  # ragnarok-packets/src/feature_packets/achievements.rs
+claims = ["0x0A23","0x0A24","0x0A25","0x0A26","0x0A2E","0x0A2F","0x097C","0x097E","0x0AF6"]
+takes_over_noops = ["AchievementListPacket", "AchievementUpdatePacket"]

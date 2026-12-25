@@ -1,0 +1,11 @@
+# Trait status (w4-r28-traits): 0x0B24 CZ_ADVANCED_STATUS_CHANGE from the Status window arrows, kg_stat_up and the chat
+# commands /pow+ .. /crt+ <n> (the /str+ .. /luk+ <n> twins ride along: same exe parser, they send 0x00BB).
+name = "traits"
+type_name = "Traits"
+window_classes = []
+network_event = false
+input_event = false
+mcp_ops = false
+packets = "traits"        # ragnarok-packets/src/feature_packets/traits.rs
+claims = ["0x0B24"]
+takes_over_noops = []

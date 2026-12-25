@@ -169,6 +169,11 @@ impl Texture {
         self.id
     }
 
+    /// The name the texture was made with (the file path for loaded textures).
+    pub fn get_label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
     pub fn get_byte_size(&self) -> usize {
         self.byte_size
     }

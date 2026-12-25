@@ -1,0 +1,13 @@
+# Chat room (R15/E-04, w3-r15-chatroom).
+name = "chatroom"
+type_name = "Chatroom"
+window_classes = ["ChatRoomMake", "ChatRoomChange", "ChatRoom", "ChatRoomPassword", "ChatRoomMenu"]
+network_event = true      # NetworkEvent::Chatroom(ChatroomEvent), handler in network.rs
+input_event = true        # InputEvent::Chatroom(ChatroomInput), handler in input.rs
+mcp_ops = true            # Op::Chatroom(ChatroomOp), tool kg_chat_room in mcp/tools/chatroom.rs
+packets = "chatroom"      # ragnarok-packets/src/feature_packets/chatroom.rs
+# C2S 0x00D5 0x00D9 0x00DE 0x00E0 0x00E2 0x00E3; S2C 0x00D6 0x00D7 0x00D8 0x00DA 0x00DB 0x00DC 0x00DD 0x00DF 0x00E1.
+# 0x00DC / 0x00DD (ZC_MEMBER_NEWENTRY / ZC_MEMBER_EXIT) are chat room packets but packet-ownership.csv lists them under
+# w3-r11-guild, so they are handled here without a claim until the csv moves them (ownership request in the handoff).
+claims = ["0x00D5","0x00D6","0x00D7","0x00D8","0x00D9","0x00DA","0x00DB","0x00DE","0x00DF","0x00E0","0x00E1","0x00E2","0x00E3"]
+takes_over_noops = []

@@ -1,0 +1,16 @@
+// Granny (.gr2) actor tables of kro_c1.exe (w3-m3-granny-models).
+(
+    // 0xEB1214: motion file names by motion (stand, move, attack, dead, damage).
+    motion_names: ["stand", "move", "attack", "dead", "damage"],
+    // 0xEB1228: job id per motion set. Motion 0 (stand) of set N is
+    // model\3dmob\ + the job sprite name of set_jobs[N] (0x9FF1F0); motions
+    // 1-4 are model\3dmob_bone\N_<name>.gr2 (0xD67D84).
+    set_jobs: [1288, 722, 1324, 1000, 1000, 1000, 1000, 1286, 1285, 1287],
+    // 0x9FF2A0: the motions of this set are never loaded (guild flag).
+    skipped_set: 1,
+    // 0x765243: the guild flag job ([0x2E4] = 2, drawn by 0x763AB0).
+    flag_job: 722,
+    // 0x763E21: the flag's emblem mesh (Models[0].MeshBindings index), drawn
+    // only with a guild emblem texture.
+    emblem_mesh: 1,
+)

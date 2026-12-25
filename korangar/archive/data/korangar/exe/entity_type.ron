@@ -1,0 +1,60 @@
+// kro_c1.exe tables that decide what an actor is (package w3-f1-npc-entity-type). Korangar reads this file as
+// data\korangar\exe\entity_type.ron through the game file loader, so a loose file or an archive layer with the same
+// path replaces it. The values are the original ones; the address of each entry is next to it. Job ranges are
+// inclusive (first, last).
+(
+    // The mouse handler 0x77BE70 checks job 45 first in pick class 0: hover sets the warp cursor 7 (0x77BEA3 ->
+    // 0x77C323); a click returns 2 (0x77C546 -> 0x77CF5E) and the input pass walks to the ground cell under the mouse
+    // (0x77AF59 -> 0x77A380, message 0x11 at 0x77AC26).
+    warp_job: 45,
+
+    // IsNpc 0x890430: the object type byte the appear packets carry (0x09FE/0x09FF/0x09FD +4, stored at
+    // [actor+0x318] by 0x7F23EA) makes the actor an NPC when it is 1, 6 or 12 (0x890449..0x890456), whatever the job.
+    npc_object_types: [1, 6, 12],
+
+    // IsPcJob 0x8699B0: job <= 30 (0x8699C3) or 4001..5999 (0x8699B6). The factory 0x777890 builds these as players.
+    pc_jobs: [(0, 30), (4001, 5999)],
+
+    // IsNpcJob 0x868510: 45..999 (0x868516) or 10001..19998 (0x868522). IsNpc falls back to it (0x890464).
+    npc_jobs: [(45, 999), (10001, 19998)],
+
+    // IsMonsterJob 0x74BEF0: 1001..3998 (0x74BEF6) or 20021..31999 (0x74BF04). The click handler attacks these
+    // (0x77C62B) when IsNpc is false.
+    monster_jobs: [(1001, 3998), (20021, 31999)],
+
+    // Pick class of the registration 0x75F780 ([pick+0x20]); the mouse handler 0x77BE70 switches on it first
+    // (jump table 0x77D0D4). Object type 7 (pets) is class 3 (0x75FB05 / 0x75FB0E): cursor 0 (0x77C428), a click
+    // sends nothing (0x77CF12).
+    pet_object_type: 7,
+    // Class 4: jobs 6001..6052 (0x883DD0 at 0x75FB24 -> 0x75FB2D), then object types 9, 10, 13, 14 (0x75FB4C, byte
+    // table 0x75FC8C -> 0x75FB5A). Hover 0x77C43A..0x77C510, click 0x77CF6A..0x77D0B5.
+    summon_jobs: [(6001, 6052)],
+    summon_object_types: [9, 10, 13, 14],
+    // Class-4 click: homunculus jobs (0x883D20, test 0x77CF7B) attack only on a PvP / GvG / property-16 map.
+    homunculus_jobs: [(6001, 6016), (6048, 6052)],
+
+    // CNpc render 0x82B4E0 (byte table 0x82B8F8, jump table 0x82B8E8): jobs 104 and 139 go to 0x82B8D2 (slot 6
+    // only): neither drawn nor pick-registered. Job 111 goes to 0x82B517: no sprite, only a pick box from xSize/ySize
+    // (actor+0x298/+0x29C <- appear packet +0x42/+0x43) centred on the projected position, widened to the minimum box.
+    no_body_jobs: [104, 139],
+    box_only_jobs: [111],
+    // Minimum pick box side in pixels at 640 pixels window width: m = trunc(width / 640 * 40) (0x75FC40..0x75FC53,
+    // renderer[0x14] = width / 640 at 0x4EE0C9..0x4EE0D1); a smaller box is widened symmetrically (0x75FB61..0x75FBD6).
+    pick_box_minimum: 40,
+
+    // In-world sprite folder of a non-player actor, below data\sprite: CNpc 0x82C8A0 picks it by job only, first
+    // match wins, no fallback to another folder.
+    sprite_folders: [
+        (45, 999, "npc"), // IsNpcJob 0x82C8E1: "NPC\%s.spr" 0xD318D4
+        (10001, 19998, "npc"), // IsNpcJob 0x82C8E1
+        (6017, 6046, "인간족\\몸통"), // 0x82C8FC: "인간족\몸통\%s.spr" 0xD35CF8
+        (6001, 6052, "homun"), // 0x82C913: "homun\%s.spr" 0xD35D20
+    ],
+    sprite_folder_default: "몬스터", // 0x82C92A: "몬스터\%s.spr" 0xD2A3DC
+
+    // Hover name colour 0x76EA70 (called by the name balloon 0x7728A0 at 0x772EB9) by job and IsNpc, whatever the pick
+    // class, COLORREF 0x00BBGGRR.
+    name_color_npc: 0xF7B895, // IsNpc (0x76EABE)
+    name_color_monster: 0xC3C3FF, // IsMonsterJob ranges (0x76EAE6)
+    name_color_default: 0xFFFFFF, // 0x76EAF1
+)

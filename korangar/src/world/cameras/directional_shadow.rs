@@ -52,6 +52,14 @@ impl DirectionalShadowCamera {
         let min = self.level_bound.min();
         let max = self.level_bound.max();
 
+        // A map without model objects (1@soul, job_soul, job_star, n_castle, ...) leaves the bound
+        // uninitialized (min = MAX, max = -MAX). Its corners transform to infinity and the
+        // projection of `update_main_light_camera` stops being invertible. No object geometry means
+        // nothing to cover, so the near plane is left where the frustum puts it.
+        if min.x > max.x || min.y > max.y || min.z > max.z {
+            return 0.0;
+        }
+
         let corners = [
             Point3::new(min.x, min.y, min.z),
             Point3::new(max.x, min.y, min.z),

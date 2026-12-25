@@ -3,6 +3,7 @@ pub mod collapsible;
 pub mod drop_down;
 pub mod either;
 pub mod field;
+pub mod fixed_layout;
 pub mod fragment;
 pub mod scroll_view;
 pub mod split;

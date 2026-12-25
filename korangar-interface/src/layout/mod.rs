@@ -237,7 +237,7 @@ impl<App: Application> Default for WindowLayout<'_, App> {
             is_hovered: false,
             can_be_hovered: false,
 
-            clips: vec![App::Clip::unbound()],
+            clips: vec![Self::root_clip()],
             active_clips: vec![ClipId(0)],
 
             mouse_position: App::Position::new(0.0, 0.0),
@@ -259,6 +259,12 @@ impl<App: Application> Default for WindowLayout<'_, App> {
 }
 
 impl<'a, App: Application> WindowLayout<'a, App> {
+    /// The clip of a whole window: nothing is cut. (`Clip::unbound` starts at the screen origin, which cuts a window that
+    /// is placed left of or above it, like a window larger than the screen, once it is scaled around its own origin.)
+    fn root_clip() -> App::Clip {
+        App::Clip::new(f32::MIN, f32::MIN, f32::MAX, f32::MAX)
+    }
+
     /// This function is responsible for clearing any state that are captured by
     /// the 'a lifetime. Ideally, this function does not deallocate any
     /// memory since it will very likely need to be re-allocated on the next
@@ -270,7 +276,7 @@ impl<'a, App: Application> WindowLayout<'a, App> {
         self.layers.iter_mut().for_each(LayoutLayer::clear);
 
         self.clips.clear();
-        self.clips.push(App::Clip::unbound());
+        self.clips.push(Self::root_clip());
 
         self.tooltips.clear();
         self.focus_id_lookup.clear();
@@ -309,6 +315,15 @@ impl<'a, App: Application> WindowLayout<'a, App> {
             width: area.width * self.interface_scaling,
             height: area.height * self.interface_scaling,
         }
+    }
+
+    /// A point of the layout (the mouse position) as a position in interface pixels, the units the windows are opened at
+    /// with `Interface::open_window_at`: the screen pixels of the point divided by the interface scaling.
+    pub fn to_interface_position(&self, position: App::Position) -> App::Position {
+        App::Position::new(
+            position.left() - self.window_position.left() + self.window_position.left() / self.interface_scaling,
+            position.top() - self.window_position.top() + self.window_position.top() / self.interface_scaling,
+        )
     }
 
     pub fn get_mouse_position(&self) -> App::Position {
@@ -649,6 +664,15 @@ impl<'a, App: Application> WindowLayout<'a, App> {
         }
 
         false
+    }
+
+    /// Number of click handlers registered for the button (dev diagnostics: a click that reached no handler).
+    pub fn count_click_handlers(&self, mouse_button: MouseButton) -> usize {
+        self.layers
+            .iter()
+            .flat_map(|layer| layer.click_handlers.iter())
+            .filter(|(registered_button, _)| *registered_button == mouse_button)
+            .count()
     }
 
     pub fn handle_click(&self, state: &State<App>, queue: &mut EventQueue<App>, mouse_button: MouseButton) {

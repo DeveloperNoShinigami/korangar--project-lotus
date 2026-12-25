@@ -53,6 +53,7 @@ pub mod prelude {
     pub use crate::components::drop_down::DropDownThemePathExt;
     pub use crate::components::either::Either;
     pub use crate::components::field::FieldThemePathExt;
+    pub use crate::components::fixed_layout::{at, at_relative, current_fixed_scale};
     pub use crate::components::state_button::StateButtonThemePathExt;
     pub use crate::components::tabs::Tabs;
     pub use crate::components::text::TextThemePathExt;
@@ -253,6 +254,8 @@ where
     window_store: WindowStore,
     focused_element: Option<ElementId>,
     mouse_mode: MouseMode<App>,
+    /// Unsnapped size of the window being resized (see [`Application::window_size_step`]).
+    resize_raw: Option<App::Size>,
     event_queue: EventQueue<App>,
     overlay_element: Option<OverlayElement<App>>,
 
@@ -286,6 +289,7 @@ where
             window_store: WindowStore::default(),
             focused_element: None,
             mouse_mode: MouseMode::Default,
+            resize_raw: None,
             event_queue: EventQueue::default(),
             overlay_element: None,
 
@@ -306,10 +310,22 @@ where
         match self.mouse_mode {
             MouseMode::Default => {}
             MouseMode::MovingWindow { window_id } => {
-                if let Some(wrapper) = self.windows.iter_mut().find(|window| window.data.id == window_id) {
+                // A window that has not been laid out yet has no real area to move from.
+                if let Some(wrapper) = self
+                    .windows
+                    .iter_mut()
+                    .find(|window| window.data.id == window_id && window.data.place.is_none())
+                {
+                    // The drag is reported every frame while the button is down; the shift waits for a real move.
+                    let moved = delta.width() != 0.0 || delta.height() != 0.0;
+                    let shift = if moved { wrapper.data.shift.take() } else { None };
+                    // The shift is in interface pixels like the positions of `open_window_dragged`.
+                    let (shift_left, shift_top) = shift.map_or((0.0, 0.0), |shift| {
+                        (shift.left() * interface_scaling, shift.top() * interface_scaling)
+                    });
                     let new_position = App::Position::new(
-                        wrapper.display_information.real_area.left + delta.width(),
-                        wrapper.display_information.real_area.top + delta.height(),
+                        wrapper.display_information.real_area.left + delta.width() + shift_left,
+                        wrapper.display_information.real_area.top + delta.height() + shift_top,
                     );
 
                     let scaled_size = App::Size::new(
@@ -317,7 +333,8 @@ where
                         wrapper.display_information.display_height * interface_scaling,
                     );
 
-                    wrapper.data.anchor.update(self.window_size, new_position, scaled_size);
+                    wrapper.data.anchor.update(self.window_size, new_position, scaled_size, interface_scaling);
+                    wrapper.data.default_placed = None;
 
                     if let Some(window_class) = wrapper.window.get_class() {
                         self.window_cache.update_anchor(window_class, wrapper.data.anchor);
@@ -332,10 +349,28 @@ where
                         ResizeMode::Both => (delta.width(), delta.height()),
                     };
 
-                    wrapper.data.size = App::Size::new(
-                        wrapper.display_information.real_area.width + delta_width / interface_scaling,
-                        wrapper.display_information.real_area.height + delta_height / interface_scaling,
-                    );
+                    let snapping = wrapper.window.get_class().is_some_and(App::window_size_snaps);
+                    wrapper.data.size = match snapping {
+                        // The snapped size would swallow small drags: accumulate the dragged size instead.
+                        true => {
+                            let raw = self.resize_raw.unwrap_or_else(|| {
+                                App::Size::new(
+                                    wrapper.display_information.real_area.width,
+                                    wrapper.display_information.real_area.height,
+                                )
+                            });
+                            let raw = App::Size::new(
+                                raw.width() + delta_width / interface_scaling,
+                                raw.height() + delta_height / interface_scaling,
+                            );
+                            self.resize_raw = Some(raw);
+                            raw
+                        }
+                        false => App::Size::new(
+                            wrapper.display_information.real_area.width + delta_width / interface_scaling,
+                            wrapper.display_information.real_area.height + delta_height / interface_scaling,
+                        ),
+                    };
 
                     if let Some(window_class) = wrapper.window.get_class() {
                         self.window_cache.update_size(window_class, wrapper.data.size);
@@ -352,14 +387,42 @@ where
             .any(|wrapper| wrapper.window.get_class().is_some_and(|class| class == window_class))
     }
 
+    /// Lists the open windows from back to front (the last one is on top), with
+    /// the area they covered in the last layout. Used by tooling that inspects the
+    /// interface. Everything placed or measured through the interface (this area,
+    /// the positions of `open_window_at`, `open_window_at_sized` and
+    /// `open_window_dragged`) is in interface pixels, the screen pixels divided by
+    /// the interface scaling.
+    pub fn windows_info(&self) -> Vec<(Option<App::WindowClass>, u64, Area)> {
+        self.windows
+            .iter()
+            .map(|wrapper| {
+                let scaling = wrapper.display_information.scaling;
+                let area = wrapper.display_information.real_area;
+                let area = Area {
+                    left: area.left / scaling,
+                    top: area.top / scaling,
+                    ..area
+                };
+                (wrapper.window.get_class(), wrapper.data.id, area)
+            })
+            .collect()
+    }
+
     fn open_new_window(&mut self, window: impl Window<App> + 'static) {
+        self.open_new_window_cascaded(window, 0.0);
+    }
+
+    fn open_new_window_cascaded(&mut self, window: impl Window<App> + 'static, cascade: f32) {
         let id = self.next_window_id;
         // TODO: Actual logic to wrap around and adjust all window ids.
         self.next_window_id = self.next_window_id.wrapping_add(1);
 
         let window_class = window.get_class();
 
-        let (anchor, size) = match window_class.and_then(|window_class| self.window_cache.get_window_state(window_class)) {
+        let saved = window_class.and_then(|window_class| self.window_cache.get_window_state(window_class));
+        let validate = saved.is_some();
+        let (anchor, size) = match saved {
             Some(saved_state) => saved_state,
             None => {
                 let anchor = Anchor::default();
@@ -373,9 +436,28 @@ where
             }
         };
 
+        let mut anchor = anchor;
+        let cascade = match anchor.is_initializing() {
+            true => cascade,
+            false => {
+                anchor.shift(cascade);
+                0.0
+            }
+        };
+
         self.windows.push(WindowWrapper {
             window: Box::new(window),
-            data: WindowData { id, anchor, size },
+            data: WindowData {
+                id,
+                anchor,
+                size,
+                cascade,
+                place: None,
+                shift: None,
+                validate,
+                keep_size: false,
+                default_placed: None,
+            },
             display_information: DisplayInformation {
                 real_area: Area {
                     left: 0.0,
@@ -384,6 +466,7 @@ where
                     height: size.height(),
                 },
                 display_height: 0.0,
+                scaling: 1.0,
             },
         });
     }
@@ -404,6 +487,72 @@ where
         if !T::window_class().is_some_and(|window_class| self.is_window_with_class_open(window_class)) {
             let window = window.to_window();
             self.open_new_window(window);
+        }
+    }
+
+    /// Opens another window of the class of `T` even when one is open already, moved by `step` to the right and down
+    /// for every open window of that class (the whisper windows of the original client).
+    pub fn open_window_cascaded<T>(&mut self, window: T, step: f32)
+    where
+        T: CustomWindow<App> + 'static,
+    {
+        let open = T::window_class().map_or(0, |window_class| {
+            self.windows
+                .iter()
+                .filter(|wrapper| wrapper.window.get_class() == Some(window_class))
+                .count()
+        });
+        let window = window.to_window();
+        self.open_new_window_cascaded(window, step * open as f32);
+    }
+
+    /// Opens `window` with its top left corner at `position` (the units of [`Interface::windows_info`]), e.g. a menu
+    /// at the mouse.
+    pub fn open_window_at<T>(&mut self, window: T, position: App::Position)
+    where
+        T: CustomWindow<App> + 'static,
+    {
+        self.open_new_window(window.to_window());
+        if let Some(wrapper) = self.windows.last_mut() {
+            wrapper.data.place = Some(position);
+        }
+    }
+
+    /// Opens `window` with its top left corner at `position` and its size at `size` (both in the units of
+    /// [`Interface::windows_info`]); the window's limits and size steps still apply.
+    pub fn open_window_at_sized<T>(&mut self, window: T, position: App::Position, size: App::Size)
+    where
+        T: CustomWindow<App> + 'static,
+    {
+        self.open_new_window(window.to_window());
+        if let Some(wrapper) = self.windows.last_mut() {
+            wrapper.data.place = Some(position);
+            wrapper.data.size = size;
+            wrapper.data.keep_size = true;
+        }
+    }
+
+    /// Opens `window` with its top left corner at `position` (the units of [`Interface::windows_info`]) and moves it
+    /// with the mouse until the button is released, as if it had been grabbed `shift` left of and above the mouse:
+    /// the first mouse move also moves it by `shift`.
+    pub fn open_window_dragged<T>(&mut self, window: T, position: App::Position, shift: App::Position)
+    where
+        T: CustomWindow<App> + 'static,
+    {
+        let window_id = self.next_window_id;
+        self.open_new_window(window.to_window());
+        if let Some(wrapper) = self.windows.last_mut() {
+            wrapper.data.place = Some(position);
+            wrapper.data.shift = Some(shift);
+        }
+        self.mouse_mode = MouseMode::MovingWindow { window_id };
+        self.resize_raw = None;
+    }
+
+    /// Closes the window with the id `window_id` (see [`Interface::windows_info`]).
+    pub fn close_window(&mut self, window_id: u64) {
+        if let Some(index) = self.windows.iter().position(|wrapper| wrapper.data.id == window_id) {
+            self.remove_window(index);
         }
     }
 
@@ -443,6 +592,19 @@ where
         }
     }
 
+    /// Focuses the element with `focus_id` once the next frame has laid it out (e.g. the field of a window that was
+    /// just opened).
+    pub fn focus_element(&mut self, focus_id: impl Any) {
+        self.event_queue.queue(Event::FocusElement {
+            focus_id: focus_id.focus_id(),
+        });
+    }
+
+    /// Takes the focus from the focused element (e.g. 0x6438F0(0) of the original).
+    pub fn unfocus(&mut self) {
+        self.event_queue.queue(Event::Unfocus);
+    }
+
     #[cfg_attr(feature = "debug", korangar_debug::profile)]
     pub fn close_window_with_class(&mut self, window_class: App::WindowClass) {
         if let Some(index_from_back) = self
@@ -454,6 +616,18 @@ where
         {
             let index = self.windows.len() - 1 - index_from_back;
             self.remove_window(index);
+        }
+    }
+
+    /// Raises the topmost window of `window_class` over the others at once (the original's UIWindowMgr raise 0x634820).
+    pub fn move_window_with_class_to_top(&mut self, window_class: App::WindowClass) {
+        if let Some(index) = self
+            .windows
+            .iter()
+            .rposition(|wrapper| wrapper.window.get_class().is_some_and(|class| class == window_class))
+        {
+            let window = self.windows.remove(index);
+            self.windows.push(window);
         }
     }
 
@@ -480,14 +654,18 @@ where
 
     #[cfg_attr(feature = "debug", korangar_debug::profile)]
     pub fn process_events(&mut self, custom_events: &mut Vec<App::CustomEvent>) {
+        let mut pending_focus = Vec::new();
         for event in self.event_queue.drain() {
             match event {
-                // This case should never be hit. FocusElement needs to be converted to
-                // FocusElementPost in the event queue while the layout is still alive.
-                Event::FocusElement { .. } => {}
+                // Queued outside a frame (for example by an MCP command right before this call): it waits for the next
+                // frame, whose layout converts it to FocusElementPost or drops it (see `InterfaceFrame::drop`).
+                Event::FocusElement { focus_id } => pending_focus.push(focus_id),
                 Event::FocusElementPost { element_id } => self.focused_element = Some(element_id),
                 Event::Unfocus => self.focused_element = None,
-                Event::SetMouseMode { mouse_mode } => self.mouse_mode = mouse_mode,
+                Event::SetMouseMode { mouse_mode } => {
+                    self.mouse_mode = mouse_mode;
+                    self.resize_raw = None;
+                }
                 Event::Application { custom_event } => custom_events.push(custom_event),
                 Event::OpenOverlay {
                     element,
@@ -519,6 +697,9 @@ where
                     self.overlay_layout = None;
                 }
             }
+        }
+        for focus_id in pending_focus {
+            self.event_queue.queue(Event::FocusElement { focus_id });
         }
     }
 
@@ -574,6 +755,7 @@ where
                 &mut this.generator,
                 &this.text_layouter,
                 this.window_size,
+                interface_scaling,
             );
         });
 
@@ -681,6 +863,12 @@ impl<App: Application> InterfaceFrame<'_, App> {
         self.hovered_window.is_some()
     }
 
+    /// The class of the window under the mouse.
+    pub fn hovered_window_class(&self) -> Option<App::WindowClass> {
+        let id = self.hovered_window?;
+        self.windows.iter().find(|wrapper| wrapper.data.id == id)?.window.get_class()
+    }
+
     #[cfg_attr(feature = "debug", korangar_debug::profile("render user interface"))]
     pub fn render(
         &mut self,
@@ -694,7 +882,9 @@ impl<App: Application> InterfaceFrame<'_, App> {
 
         self.windows.iter().for_each(|wrapper| {
             let layout = self.window_layouts.get_mut(&wrapper.data.id).unwrap();
+            renderer.begin_window();
             layout.render(renderer, self.text_layouter);
+            renderer.end_window();
             layout.update_tooltips(&mut tooltips);
         });
 
@@ -836,6 +1026,18 @@ impl<App: Application> InterfaceFrame<'_, App> {
         }
     }
 
+    /// Click handlers a click of this button would reach (overlay plus hovered window), for dev diagnostics. Only the client's
+    /// `mcp` feature calls it; this crate has no `mcp` feature and gating on `debug` did not reach the wt-build dev build.
+    pub fn click_handler_count(&self, mouse_button: MouseButton) -> usize {
+        let overlay = self.overlay_layout.as_ref().map_or(0, |layout| layout.count_click_handlers(mouse_button));
+        let window = self
+            .hovered_window
+            .as_ref()
+            .and_then(|window_id| self.window_layouts.get(window_id))
+            .map_or(0, |layout| layout.count_click_handlers(mouse_button));
+        overlay + window
+    }
+
     #[cfg_attr(feature = "debug", korangar_debug::profile)]
     pub fn click(&mut self, state: &State<App>, mouse_button: MouseButton) {
         self.event_queue.queue(Event::Unfocus);
@@ -937,8 +1139,7 @@ impl<App: Application> InterfaceFrame<'_, App> {
 impl<App: Application> Drop for InterfaceFrame<'_, App> {
     fn drop(&mut self) {
         // Convert FocusElement to FocusElementPost. This needs to be done before the
-        // layouts are cleared. If a focus id could not be resolved we leave the event
-        // as is, it will be ignored when processing the events.
+        // layouts are cleared. A focus id that this layout could not resolve is dropped.
         self.event_queue.iter_mut().for_each(|event| {
             if let Event::FocusElement { focus_id } = event {
                 for layout in self.window_layouts.values() {
@@ -949,6 +1150,7 @@ impl<App: Application> Drop for InterfaceFrame<'_, App> {
                 }
             }
         });
+        self.event_queue.retain(|event| !matches!(event, Event::FocusElement { .. }));
 
         self.window_layouts.values_mut().for_each(|layout| layout.clear());
 

@@ -2,7 +2,6 @@
 target/
 
 # Korangar
-korangar/archive/data/font/*
 korangar/client/
 korangar/cache/
 korangar/data.grf
@@ -20,3 +19,15 @@ korangar/*.7z
 
 # Idea
 .idea/
+korangar/[Ss]ystem/
+korangar/[Nn]avigationdata/
+# Files of the original client: read from the player's RO client folder (korangar/archive/data/korangar/client_files.ron).
+/korangar/archive/System/
+/korangar/archive/data/*.txt
+/korangar/archive/data/*.txt.gz
+/korangar/archive/data/contentdata/
+/korangar/archive/data/luafiles514/
+/korangar/archive/data/system/
+/korangar/archive/data/texture/유저인터페이스/
+/korangar/src/features/storage/costume_ids.txt
+/korangar/src/interface/skin/bitmap_font_*.bin

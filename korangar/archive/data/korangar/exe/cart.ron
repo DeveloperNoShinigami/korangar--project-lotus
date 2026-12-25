@@ -1,0 +1,33 @@
+// Cart sprites of the push cart status (EFST 673 ON_PUSH_CART, upstream korangar #60) in kro_c1.exe (w3-u4-pushcart;
+// work\phase2\exe-facts\pushcart.md). A mod layer may replace this file; a missing or invalid file falls back to the shipped
+// copy of these original values.
+//
+// The status handler 0x7E6530 sends actor message 0x6E; its case for index 0x2A1 (jump tables 0x75C484 / 0x75C3EC, code at
+// 0x758164) stores val1 of the status (the cart type, rAthena MAX_CARTS = 13) at actor+0x300 and rebuilds the message
+// effects (messages 0x34, 0x33); state 0 clears it. Message 0x32 (0x752267) picks the effect kind from the 28 entry table at
+// 0xD320B0, index = type * 2 + dwarf flag (Lua IsDwarf, 0x883960: the baby jobs), where the type is forced to 0 for the Super
+// Novice family (0x884100). Kind -> sprite is the jump table 0x775F3C of 0x7752B0 (the strings below).
+//
+// carts: (type, adult sprite, baby sprite), paths without extension below data\sprite\. Types 1..5 baby carts use the adult
+// sprite with the action file "베이비손수레<N>" (0x775461..0x775501), which the loader cannot pair with another sprite yet: the
+// adult pair is used for them. Types 6..9 and 10..13 baby carts have their own pair.
+// super_novice_jobs: the jobs 0x884100 accepts (0x17, 0xFCD, 0x1020, 0x104C, 0x105E..0x1061, 0x10D3, 0x10DA).
+(
+    super_novice_jobs: [23, 4045, 4128, 4172, 4190, 4191, 4192, 4193, 4307, 4314],
+    super_novice: ("이팩트\\슈노손수레", "이팩트\\슈노손수레"),
+    carts: [
+        (1, "이팩트\\손수레", "이팩트\\손수레"),
+        (2, "이팩트\\손수레1", "이팩트\\손수레1"),
+        (3, "이팩트\\손수레2", "이팩트\\손수레2"),
+        (4, "이팩트\\손수레3", "이팩트\\손수레3"),
+        (5, "이팩트\\손수레4", "이팩트\\손수레4"),
+        (6, "이팩트\\손수레5", "이팩트\\손수레5베이비"),
+        (7, "이팩트\\손수레6", "이팩트\\손수레6베이비"),
+        (8, "이팩트\\손수레7", "이팩트\\손수레7베이비"),
+        (9, "이팩트\\손수레8", "이팩트\\손수레8베이비"),
+        (10, "이팩트\\선물상자카트", "이팩트\\선물상자카트_미니"),
+        (11, "이팩트\\포링싣은카트", "이팩트\\포링싣은카트_미니"),
+        (12, "이팩트\\포링카트", "이팩트\\포링카트_미니"),
+        (13, "이팩트\\마도카트", "이팩트\\마도카트_미니"),
+    ],
+)

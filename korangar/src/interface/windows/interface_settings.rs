@@ -1,4 +1,6 @@
 use korangar_interface::window::{CustomWindow, Window};
+use crate::interface::skin::selectors::SETTINGS_DESIGN;
+use crate::interface::skin::{recipe, selectors};
 use rust_state::Path;
 
 use crate::interface::windows::WindowClass;
@@ -95,6 +97,30 @@ where
                     }
                 )
             },
+            split! {
+                children: (
+                    text! {
+                        text: "Skin",
+                        overflow_behavior: OverflowBehavior::Shrink,
+                    },
+                    drop_down! {
+                        selected: self.settings_path.skin(),
+                        options: self.capabilities_path.skin_modes(),
+                    }
+                )
+            },
+            split! {
+                children: (
+                    text! {
+                        text: "Skin scale",
+                        overflow_behavior: OverflowBehavior::Shrink,
+                    },
+                    drop_down! {
+                        selected: self.settings_path.skin_scale(),
+                        options: self.capabilities_path.skin_scales(),
+                    }
+                )
+            },
         );
 
         window! {
@@ -102,6 +128,10 @@ where
             class: Self::window_class(),
             theme: InterfaceThemeType::InGame,
             closable: true,
+            frame: selectors::frame(recipe::SETTINGS),
+            title_height: selectors::sized(theme().window().title_height(), 17.0, SETTINGS_DESIGN),
+            minimum_width: selectors::sized(theme().window().minimum_width(), SETTINGS_DESIGN.0, SETTINGS_DESIGN),
+            maximum_width: selectors::sized(theme().window().maximum_width(), SETTINGS_DESIGN.0, SETTINGS_DESIGN),
             elements,
         }
     }

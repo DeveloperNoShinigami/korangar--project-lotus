@@ -34,8 +34,12 @@ public struct EffectInstanceData {
     public var texture_bottom_right: float2;
     public var color0: float2;
     public var color1: float2;
+    // Clip space depth of the corners: (top left, bottom left), (top right, bottom right).
+    public var depth0: float2;
+    public var depth1: float2;
     public var texture_index: int;
-    public var padding: uint;
+    // 1: the quad is hidden where the forward depth is in front of it (reverse Z).
+    public var depth_test: uint;
 }
 
 public struct RectangleInstanceData {
@@ -97,6 +101,21 @@ public func effect_position_data(instance: EffectInstanceData, vertex_index: uin
             return float4(instance.bottom_left, instance.texture_bottom_left);
         default:
             return float4(instance.bottom_right, instance.texture_bottom_right);
+    }
+}
+
+// The clip space depth of a vertex of the quad (same vertex order as effect_position_data).
+[ForceInline]
+public func effect_depth(instance: EffectInstanceData, vertex_index: uint) -> float {
+    switch (vertex_index) {
+        case 0:
+        case 5:
+            return vertex_index == 0 ? instance.depth0.x : instance.depth1.y;
+        case 1:
+        case 4:
+            return instance.depth0.y;
+        default:
+            return instance.depth1.x;
     }
 }
 

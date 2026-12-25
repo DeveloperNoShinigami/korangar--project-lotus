@@ -14,7 +14,7 @@ use num::Zero;
 
 use super::error::LoadError;
 use crate::loaders::{ActionLoader, SpriteLoader};
-use crate::world::{ActionEvent, Animation, AnimationData, AnimationFrame, AnimationFramePart, AnimationPair};
+use crate::world::{ActionEvent, Animation, AnimationData, AnimationFrame, AnimationFramePart, AnimationPair, PartRole, PartSpec};
 use crate::{Color, EntityType};
 
 const MAX_CACHE_COUNT: u32 = 256;
@@ -47,13 +47,50 @@ impl AnimationLoader {
         entity_type: EntityType,
         entity_part_files: &[String],
     ) -> Result<Arc<AnimationData>, LoadError> {
-        let animation_pairs: Vec<AnimationPair> = entity_part_files
-            .iter()
-            .map(|file_path| AnimationPair {
-                sprites: sprite_loader.get_or_load(&format!("{file_path}.spr")).unwrap(),
-                actions: action_loader.get_or_load(&format!("{file_path}.act")).unwrap(),
-            })
-            .collect();
+        // Resolve the parts: the first part (the body) is always loaded, all other parts are optional and skipped when
+        // none of their candidate files exists. There is no placeholder: when the body can't be loaded the actor has
+        // no animation data and draws nothing, like the original client (kro_c1.exe 0x853FB0 gives "" for an
+        // unknown job, CResMgr::Get 0x500D00 returns NULL).
+        let mut part_roles: Vec<PartRole> = Vec::new();
+        let mut part_specs: Vec<PartSpec> = Vec::new();
+        let mut loaded_parts: Vec<String> = Vec::new();
+        let mut animation_pairs: Vec<AnimationPair> = Vec::new();
+        for (index, encoded) in entity_part_files.iter().enumerate() {
+            let part = PartSpec::parse(encoded);
+            let existing = part
+                .candidates
+                .iter()
+                .find(|path| sprite_loader.exists(&format!("{path}.spr")) && sprite_loader.exists(&format!("{path}.act")))
+                .cloned();
+            // The body is always loaded: when no candidate exists the last (base job) candidate is used and fails loudly.
+            let file_path = match index {
+                0 => existing.or_else(|| part.candidates.last().cloned()),
+                _ => existing,
+            };
+            let Some(file_path) = file_path else {
+                continue;
+            };
+
+            // A body name with ".gr2" in it is a Granny model, not a sprite (0x7778F9, strstr): not drawn here.
+            if index == 0 && file_path.contains(".gr2") {
+                return Err(LoadError::UnsupportedFormat(file_path));
+            }
+
+            // The actor's sprite setter (0x82C8A0) gets both files from CResMgr::Get without checking that they exist
+            // (0x75FD60 and 0x75CC50), so a missing body sprite and action file are both reported.
+            let sprites = sprite_loader.get_or_load_with_palette(&format!("{file_path}.spr"), part.palette.as_deref());
+            let actions = action_loader.get_or_load(&format!("{file_path}.act"));
+            let (sprites, actions) = match (sprites, actions) {
+                (Ok(sprites), Ok(actions)) => (sprites, actions),
+                (Err(error), _) | (_, Err(error)) if index == 0 => return Err(error),
+                _ => continue,
+            };
+
+            part_roles.push(part.role);
+            part_specs.push(part.clone());
+            loaded_parts.push(format!("{:?}|{file_path}", part.role));
+            animation_pairs.push(AnimationPair { sprites, actions });
+        }
 
         let mut animations_list: Vec<Vec<Vec<AnimationFrame>>> = Vec::new();
 
@@ -130,28 +167,43 @@ impl AnimationLoader {
                         let mut offset = sprite_clip.position.map(|component| component);
                         let mirror = sprite_clip.mirror_on != 0;
 
-                        // Attach points have a different offset calculation.
-                        // Currently, this is hardcoded for the player heads. An `animation_index` of
-                        // `0` corresponds to the head, and `1` for the body.
+                        // Attach points have a different offset calculation: the head and the headgear are
+                        // positioned relative to the attach point of the body (the first part).
                         let has_attach_point = match motion.attach_point_count {
                             Some(value) => value == 1,
                             None => false,
                         };
 
-                        if entity_type == EntityType::Player && has_attach_point && animation_index == 1 {
+                        if entity_type == EntityType::Player
+                            && has_attach_point
+                            && animation_index > 0
+                            && part_roles[animation_index].uses_body_attach_point()
+                        {
                             let parent_animation_pair = &animation_pairs[0];
-                            let parent_action = &parent_animation_pair.actions.actions[action_index];
-                            // TODO: Precompute the size of each motion from the animation pair.
-                            // Determine the minimum motion size to iterate without going out of bound.
-                            // This check resolves the game crash when using the Assassin class.
-                            if parent_action.motions.len() <= motion_index {
-                                continue;
+                            // Parts with more actions or motions than the body, or without attach points, are
+                            // left where their own data puts them (this also keeps the Assassin class working).
+                            let parent_attach_point = parent_animation_pair
+                                .actions
+                                .actions
+                                .get(action_index)
+                                .and_then(|parent_action| parent_action.motions.get(motion_index))
+                                .and_then(|parent_motion| parent_motion.attach_points.first())
+                                .map(|attach_point| attach_point.position);
+                            let attach_point = motion.attach_points.first().map(|attach_point| attach_point.position);
+
+                            if let (Some(parent_attach_point), Some(attach_point)) = (parent_attach_point, attach_point) {
+                                offset += -attach_point + parent_attach_point;
                             }
-                            let parent_motion = &parent_action.motions[motion_index];
-                            let parent_attach_point = parent_motion.attach_points[0].position;
-                            let attach_point = motion.attach_points[0].position;
-                            let new_offset = -attach_point + parent_attach_point;
-                            offset += new_offset;
+                        }
+
+                        // Headgear on a Doram body carries an extra offset per direction (`OffsetItemPos.Doram`).
+                        if entity_type == EntityType::Player
+                            && animation_index > 0
+                            && matches!(part_roles[animation_index], PartRole::Headgear(_))
+                            && !part_specs[animation_index].extra.is_empty()
+                        {
+                            let (x, y) = part_specs[animation_index].doram_offset(action_index % 8);
+                            offset += Vector2::new(x, y);
                         }
 
                         let size = Vector2::new(width as i32, height as i32);
@@ -204,6 +256,21 @@ impl AnimationLoader {
             animations_list.push(animation_frames);
         }
 
+        // A player with a falcon beats its wings in the idle action while the body keeps its pose: the idle actions get
+        // the falcon's motions and delays (`매.act`: 8 motions of 4 = 100 ms, 9 = 225 ms facing away).
+        let falcon_index = part_roles.iter().position(|role| *role == PartRole::Falcon);
+        let animated_idle = entity_type == EntityType::Player && falcon_index.is_some();
+        let mut delays = animation_pairs[0].actions.delays.clone();
+        if let Some(falcon) = falcon_index.filter(|_| animated_idle) {
+            let falcon_delays = &animation_pairs[falcon].actions.delays;
+            for (action, delay) in delays.iter_mut().enumerate().take(8) {
+                if let Some(falcon_delay) = falcon_delays.get(action) {
+                    *delay = *falcon_delay;
+                }
+            }
+        }
+
+        let robe_under: Vec<Vec<(usize, Vec<usize>)>> = part_specs.iter().map(PartSpec::robe_under).collect();
         let action_size = animation_pairs[0].actions.actions.len();
         let animation_pair_size = animation_pairs.len();
 
@@ -211,17 +278,75 @@ impl AnimationLoader {
 
         // Merge the sprites from each motion by combining the animation pair.
         for action_index in 0..action_size {
-            let motion_size = animation_pairs[0].actions.actions[action_index].motions.len();
+            let idle_with_falcon = animated_idle && action_index < 8;
+            let motion_size = match (idle_with_falcon, falcon_index) {
+                (true, Some(falcon)) => animation_pairs[falcon].actions.actions.get(action_index).map_or(1, |action| action.motions.len()),
+                _ => animation_pairs[0].actions.actions[action_index].motions.len(),
+            };
             let mut frames: Vec<AnimationFrame> = Vec::new();
             for motion_index in 0..motion_size {
-                let mut generate: Vec<AnimationFrame> = Vec::new();
+                let mut generate: Vec<(i32, AnimationFrame)> = Vec::new();
 
-                for pair in &animations_list[0..animation_pair_size] {
-                    if pair.len() <= action_index || pair[action_index].len() <= motion_index {
+                for (part_index, pair) in animations_list[0..animation_pair_size].iter().enumerate() {
+                    let role = part_roles[part_index];
+                    // 0x90FC0C: weapon, slash and shield are drawn only in the ready and attack2 / attack3 actions.
+                    if matches!(role, PartRole::Weapon | PartRole::WeaponSlash | PartRole::Shield)
+                        && !crate::world::facing::weapon_drawn(action_index)
+                    {
                         continue;
                     }
-                    generate.push(pair[action_index][motion_index].clone());
+                    // Cart and falcon have their own action layout.
+                    let (part_action, part_motion) = if role.is_companion() {
+                        let motions_of = |action: usize| pair.get(action).map_or(1, Vec::len);
+                        match role.companion_action(action_index, motion_index, motion_size, pair.len(), motions_of) {
+                            Some(mapped) => mapped,
+                            None => continue,
+                        }
+                    } else {
+                        // The still body of the idle with a falcon shows its first motion in every frame.
+                        (action_index, if idle_with_falcon { 0 } else { motion_index })
+                    };
+                    if pair.len() <= part_action || pair[part_action].len() <= part_motion {
+                        continue;
+                    }
+                    // A part without any visible clip in this motion (empty headgear motion) is skipped.
+                    let part_frame = &pair[part_action][part_motion];
+                    if part_frame.frame_parts.iter().all(|part| part.animation_index == usize::MAX) {
+                        continue;
+                    }
+                    let order = if role == PartRole::Robe {
+                        // Garment: behind the body in the motions the original table names, in front everywhere else.
+                        let behind = robe_under[part_index]
+                            .iter()
+                            .any(|(action, motions)| *action == action_index && motions.contains(&motion_index));
+                        if behind { -10 } else { 5 }
+                    } else {
+                        role.draw_order(action_index % 8)
+                    };
+                    let mut part_frame = part_frame.clone();
+                    // The falcon's own offsets (0, -15) are relative to the owner's attach point (the neck / shoulder,
+                    // where the head is attached), not to the feet: the wing beat then happens on the shoulder.
+                    if role == PartRole::Falcon {
+                        let body_motion = if idle_with_falcon { 0 } else { motion_index };
+                        let anchor = animation_pairs[0]
+                            .actions
+                            .actions
+                            .get(action_index)
+                            .and_then(|action| action.motions.get(body_motion))
+                            .and_then(|motion| motion.attach_points.first())
+                            .map(|attach_point| attach_point.position);
+                        if let Some(anchor) = anchor {
+                            part_frame.offset += anchor;
+                            for frame_part in &mut part_frame.frame_parts {
+                                frame_part.offset += anchor;
+                            }
+                        }
+                    }
+                    generate.push((order, part_frame));
                 }
+                // Draw order of the parts for this direction (stable, so equal keys keep the part order).
+                generate.sort_by_key(|(order, _)| *order);
+                let mut generate: Vec<AnimationFrame> = generate.into_iter().map(|(_, frame)| frame).collect();
                 let frame = merge_frame(&mut generate);
                 frames.push(frame);
             }
@@ -305,10 +430,12 @@ impl AnimationLoader {
         }
 
         let animation_data = Arc::new(AnimationData {
-            delays: animation_pairs[0].actions.delays.clone(),
+            delays,
+            animated_idle,
             animation_pair: animation_pairs,
             animations,
             entity_type,
+            loaded_parts,
         });
 
         let _result = self

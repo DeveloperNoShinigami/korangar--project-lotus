@@ -1,0 +1,10 @@
+# Combat (R4, w2-r04-combat): skill damage, cast bars, skill failure, cooldowns, stop-move, facing, sit/stand, exp display.
+name = "combat"
+type_name = "Combat"
+window_classes = []
+network_event = true
+input_event = true
+mcp_ops = true
+packets = "combat"
+claims = ["0x0088","0x009C","0x010A","0x010C","0x010D","0x0110","0x0117","0x0118","0x01D0","0x01D2","0x01DE","0x0215","0x0361","0x0437","0x0438","0x043D","0x0A88","0x0ACC","0x0B1A","0x013E","0x07FB","0x0115","0x013B","0x0147","0x01CE","0x01CF","0x01D1","0x01E7","0x01ED","0x01FF","0x020E","0x0292","0x02BB","0x035F","0x0366","0x0367","0x0440","0x0442","0x0443","0x0447","0x08CF","0x0A27","0x0AFB","0x0B68","0x0B6B","0x0B6C","0x0B73"]
+takes_over_noops = ["AmmunitionActionPacket","DisplayPlayerHealEffect","DisplayGainedExperiencePacket","DisplaySkillCooldownPacket","DisplaySkillEffectAndDamagePacket","EntityStopMovePacket","NotifyGroundSkillPacket","UseSkillAckPacket","UseSkillSuccessPacket"]

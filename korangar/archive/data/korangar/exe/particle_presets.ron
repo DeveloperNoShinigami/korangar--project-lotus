@@ -1,0 +1,255 @@
+// Particle presets of the old CRagEffect prims (w3-e3-2-particle-presets, user direction 2026-10-15).
+// The old CEffectPrim types (LaunchEffectPrim 0x6EA870) are not rebuilt one by one: each type is drawn with a preset of ONE
+// generic emitter (korangar/src/world/effect/prim/emitter.rs). These are Korangar parameters, not exe values: the motion of
+// these types is not decoded (work\phase2\exe-facts\old-effects.md section 6), and enhanced looks are allowed.
+// What stays 1:1 comes from old_effects.ron and the old effect host: trigger, spawn step, step range, life of the effect,
+// host / target / cell, and per site the decoded fields that exist (files, life 0x1E4, colour 0x23C..0x244, alpha 0x324,
+// offset y 0x398, draw size 0x318, frame period 0x1E8). Those override the preset.
+// Not decoded yet (the preset value is used): offset_x / offset_z (0x394 / 0x39C), a positive offset_y and an explicit
+// offset_y of 0 (the prim at the feet in the exe), and the prim types' own motion and height (0x360).
+// Placement: the base is the owner's feet (CEffectPrim init 0x68E350, +0x37C..0x384) and the particles start at the preset
+// height (or -offset_y) in world units above it (offset +0x394..0x39C).
+//
+// Units: world units (a cell is 5, a body about 10 tall), steps of 16 ms, alpha 0..255. Every field of a preset is optional.
+// flat: lies on the ground. depth_test: tested against the scene depth (ZENABLE 1 lists, flush 0x4E9B80). A type row with
+// `rp_flags: true` (its render passes the site's 0x1C4 to 0x4E6440, w5-fix-3) takes depth_test from that site's flags instead:
+// e.g. Sanctuary's disc 0x710400 flags 5 -> list +0x160 (tested), type 12 rings with `or 0x200` (0x709C0E) -> +0xDC (ZENABLE 0).
+// Facts: work\phase2\exe-facts\effect-render.md.
+// A type with no row (or a row naming a preset that is not defined here) is reported `pending` by the host.
+(
+    // Particles one emitter may have alive, and alive in the whole client.
+    per_emitter_cap: 96,
+    global_cap: 4000,
+    presets: {
+        // A short explosion from the body in every direction.
+        Burst: (count: 18, life: 22, shape: Point, height: 6.0, direction: Sphere, speed: 1.1, speed_jitter: 0.8,
+            size: (3.0, 1.0), alpha: (240.0, 0.0), additive: true, depth_test: true, frame_period: 2),
+        // Shards thrown up from the ground that fall back.
+        Spray: (count: 10, rate: 0.6, life: 30, shape: Ring, radius: 3.0, height: 0.0, direction: Up, speed: 1.2, speed_jitter: 0.8,
+            gravity: 0.07, size: (3.0, 2.0), alpha: (255.0, 60.0), additive: false, depth_test: true, frame_period: 2),
+        // A horizontal ring of particles that flies outwards.
+        Ring: (count: 28, life: 24, shape: Ring, radius: 2.0, height: 2.0, direction: Out, speed: 1.15, speed_jitter: 0.2,
+            size: (4.0, 2.5), alpha: (240.0, 0.0), additive: true, depth_test: true, frame_period: 2),
+        // Particles rising around the body.
+        RisingPillar: (count: 6, rate: 0.5, life: 40, shape: Ring, radius: 4.0, height: 0.0, direction: Up, speed: 0.35,
+            speed_jitter: 0.2, size: (4.0, 3.0), alpha: (230.0, 0.0), additive: true, depth_test: true, frame_period: 2),
+        // A column falling from above onto the host (the bolts): dies when it reaches the ground.
+        Beam: (count: 1, rate: 0.12, life: 70, shape: Ring, radius: 1.5, height: 60.0, direction: Down, speed: 2.75,
+            size: (5.0, 5.0), alpha: (255.0, 200.0), additive: true, depth_test: true, frame_period: 1),
+        // One bolt per round (Fire Bolt 31 / Cold Bolt 26, prim type 16 at the sites 0x6E0300 / 0x6E79EF, decoded in w3-f14 from the
+        // handlers 0x6E01D0 / 0x6E78C0): from step 12 a prim every 10 steps, one per hit (`period` 10; the host passes the hit count),
+        // each starting 60 up (offset_y -60) and (25..34, 15..24) away (0x394 / 0x39C = rand % 10 + 25 / + 15), aimed at the target
+        // (yaw = atan2 of that offset, pitch from the height over the horizontal distance, 0x7488D0 = atan2 in degrees), moving
+        // 2.75 per step along its facing (0x2BC -2.75) for a life of 70. The quad is as long as 0x354 (the site's value replaces
+        // `length`), its thickness follows the texture; alpha holds (the exe fades from life - 20, after the landing). A bolt is gone once its
+        // centre is 3 below the target's ground (live check: with a deeper sink the tail showed past the target on screen).
+        BoltArrow: (count: 0, period: 10, life: 70, shape: Point, height: 60.0, start_offset: (25.0, 15.0), start_jitter: (10.0, 10.0),
+            direction: ToBase, speed: 2.75, size: (5.0, 5.0), alpha: (255.0, 255.0), additive: true, depth_test: true, align: true,
+            length: 12.0, ground: 3.0, frame_period: 1),
+        // A one-cell column of light on the host: soft glow quads rising on the spot, faint enough that what stands in it shows
+        // (Safety Wall's wall, portals, heal columns: type 60).
+        LightColumn: (count: 0, rate: 0.25, life: 40, shape: Point, radius: 0.0, height: 0.0, direction: Up, speed: 0.45,
+            size: (4.0, 4.0), alpha: (130.0, 0.0), additive: true, depth_test: true, frame_period: 2),
+        // Particles circling the host.
+        Orbit: (count: 10, rate: 0.3, life: 40, shape: Ring, radius: 6.0, height: 5.0, direction: Up, speed: 0.08, swirl: 12.0,
+            size: (3.0, 2.0), alpha: (230.0, 0.0), additive: true, depth_test: true, frame_period: 1),
+        // An animated sprite (sprite\이팩트\*.spr frames) above the host, drifting a little.
+        SpriteParticle: (count: 1, life: 40, shape: Point, height: 8.0, direction: Up, speed: 0.1, size: (6.0, 6.0),
+            alpha: (255.0, 120.0), additive: false, depth_test: true, frame_period: 2),
+        // A flat ring on the ground that grows and fades (type 12 style: the ring textures are bands drawn around the circle).
+        GroundCircle: (count: 1, life: 30, shape: Point, height: 0.3, direction: Up, speed: 0.0, size: (4.0, 18.0),
+            alpha: (220.0, 0.0), flat: true, ring_segments: 32, ring_width: 0.4, additive: true, depth_test: false, frame_period: 2),
+        // A flat disc under the host, renewed every ~0.8 s while the host lives and fading out (the ground circles of Sanctuary /
+        // Magnus: a bottom circle that stays for the unit's life). Same ring drawing as GroundCircle.
+        Disc: (count: 1, rate: 0.02, life: 70, shape: Point, height: 0.3, direction: Up, speed: 0.0, size: (12.0, 13.0),
+            alpha: (200.0, 0.0), flat: true, ring_segments: 32, ring_width: 0.45, additive: true, depth_test: false, frame_period: 2),
+        // Flakes / petals falling slowly onto the host from above (Snow 162: ef_snow.spr, forward_speed -0.5 per step, life 320).
+        Fall: (count: 0, rate: 0.6, life: 120, shape: Ring, radius: 25.0, height: 40.0, direction: Down, speed: 0.3, speed_jitter: 0.1,
+            size: (2.5, 2.5), alpha: (255.0, 160.0), additive: false, depth_test: true, frame_period: 4),
+        // ---- w5-fix-7 (D30): type-row presets ----
+        // A flat textured square on the ground for the host's life (prim type 39, render 0x6AE541 -> 0x6A6EE0). One particle that lives as long as
+        // the emitter; its size, spin and pulse come from the row's kind (the type's kinds), not from this preset.
+        GroundSpin: (count: 1, life: 10000, shape: Point, height: 0.3, direction: Up, speed: 0.0, size: (1.0, 1.0), alpha: (210.0, 210.0),
+            flat: true, additive: true, depth_test: true, frame_period: 2),
+        // ---- fix-warp-portal rev 3: the warp NPC (EF_WARPZONE2 321 / EF_WARPZONE 1185), decoded from the exe (effect-engines.md, section "321 / 1185 warp") ----
+        // Units: the exe's lengths are used as world units here (one exe unit = one world unit): the original client's capture of the warp
+        // (wo-warp3: rings 3.7 cells across with the Novice one cell wide) is twice as wide as the 0.5 conversion of other prim types gives.
+        // Alpha: the exe values (ground 128, each of the 8 walls 70) are dimmer through this engine's additive blend than in the capture, so one
+        // shared gain of 1.75 scales them (ground 128 x 1.75 = 224, walls 70 x 1.75 = 122; the gain is matched by eye on the same spot, prontera 156,26: 2.0 blows the centre out, 1.5 is dim; every ramp is the exe's).
+        // The ground glow (type 12, 0x7352E7; alpha_down.tga): the type's ring of wedge quads (render 0x6A9810: sin/cos table steps round, outer
+        // radius 15 exe units, inner radius outer - width = 0, a full disc; 10 wedges: the angle step is the prim ctor's 36 degrees, 0x68DAB3; the texture's soft band 0 -> 213 -> 0 runs across), alpha 0 -> 128
+        // at +12.8 a step (10 steps), then held for the host's life (one particle; the emitter persists, the life is the engine's ceiling). The exe raises it 1.5 units ([0x398] -= 1.5, 0x73531F).
+        WarpGround: (count: 1, life: 1000000, shape: Point, height: 1.5, direction: Up, speed: 0.0, size: (15.0, 15.0), alpha: (224.0, 224.0),
+            flat: true, ring_segments: 10, ring_width: 1.0, fade_in: 10, additive: true, depth_test: true, frame_period: 1),
+        // The curtains of light (type 65, 0x734593): four stacked 3D walls (start radius 2.5 / 5 / 7.5 / 10, texture phase 270 / 0 / 90 / 180
+        // degrees). Each shrinks 0.05 a step and at 0 starts again at 10: the wall stands up as it shrinks (tilt 90 - 9 r degrees), alpha +1 a
+        // step up to 70 from each start. 20 quads round, ring_blue.tga, additive, tint (170, 170, 255) (draw size 11).
+        WarpCurtain: (count: 4, life: 1000000, shape: Point, height: 0.1, speed: 0.0, alpha: (122.0, 122.0), color: (170, 170, 255),
+            ring_segments: 20, fade_in: 70, additive: true, depth_test: true, frame_period: 1,
+            curtain: (layers: [(2.5, 270.0), (5.0, 0.0), (7.5, 90.0), (10.0, 180.0)], reset: 10.0, shrink: 0.05, tilt: 9.0)),
+        // The four inner walls (0x734C3F, the same type 65, STEP 2): start radius 2.7 / 5.2 / 7.7 / 10.2, phase 271 / 1 / 91 / 181, tint (100, 100, 255)
+        // (draw size 4); so effect 321 stands 8 walls.
+        WarpCurtainInner: (count: 4, life: 1000000, shape: Point, height: 0.1, speed: 0.0, alpha: (122.0, 122.0), color: (100, 100, 255),
+            ring_segments: 20, fade_in: 70, additive: true, depth_test: true, frame_period: 1,
+            curtain: (layers: [(2.7, 271.0), (5.2, 1.0), (7.7, 91.0), (10.2, 181.0)], reset: 10.0, shrink: 0.05, tilt: 9.0)),
+        // One sparkle (particle1.spr, type 7, 0x73542B) per launch (every 10 steps), life 70: starts on a circle of radius 4.5 or 5.25, orbits
+        // 1.5..2.5 degrees a step in a random direction, rises 0.3 a step slowing by 0.0029 a step, draw size 0.7, full alpha to step 47, then
+        // fades out.
+        GroundSparkle: (count: 1, life: 70, shape: Ring, radius: 4.5, radius_jitter: 0.75, height: 0.5, direction: Up, speed: 0.3, gravity: 0.00286,
+            swirl: 2.0, swirl_jitter: 0.5, swirl_flip: true, size: (1.0, 1.0), alpha: (255.0, 255.0), additive: true, depth_test: true, fade_out: 23,
+            sprite_scale: 0.7, frame_period: 3),
+    },
+    // Old prim type -> preset. `textures` are used only by sites that load no file of their own; `color` only by sites that
+    // write no colour. Types ordered by launches in the f8 map (old-effects.md section 3).
+    types: {
+        // 64 launches: the sprite particle (ACT/SPR under sprite\이팩트\).
+        5: (preset: SpriteParticle, textures: ["effect\\whitelight.tga"], rp_flags: true),
+        // 56: ground-area effects (Volcano, Deluge, Violent Gale, LP, Ganbantein), textures computed at run time.
+        31: (preset: RisingPillar, textures: ["effect\\alpha_center.tga"], color: Some((200, 220, 255)), rp_flags: true),
+        // 35: the falling bolts (불화살1-6, icearrow) and the Inc / Dec AGI centre glow.
+        16: (preset: Beam, textures: ["effect\\ac_center2.tga"]),
+        // 25: Asura (asura1-3 / 13).
+        68: (preset: Burst, textures: ["effect\\whitelight.tga"], color: Some((255, 240, 200)), rp_flags: true),
+        // 24: the begin-spell circles (EF_BEGINSPELL*, Aura Blade).
+        30: (preset: GroundCircle, textures: ["effect\\ring_white.tga"], color: Some((255, 255, 200)), rp_flags: true),
+        // 24: Soul Link.
+        109: (preset: Orbit, textures: ["effect\\whitelight.tga"], color: Some((255, 220, 255)), rp_flags: true),
+        // 19: the newer begin-spell circles (EF_BEGINSPELL_N*).
+        149: (preset: GroundCircle, textures: ["effect\\ring_white.tga"], color: Some((220, 240, 255)), rp_flags: true),
+        // 15: the ground rings (ring_yellow / ring_blue / tinted); decoded by w3-e2 for the cast path, drawn here as a preset.
+        12: (preset: GroundCircle, textures: ["effect\\ring_white.tga"], rp_flags: true),
+        // 12: Endure, Inc / Dec AGI (endure.tga, agi_up.bmp, slow.bmp).
+        0: (preset: RisingPillar, textures: ["effect\\alpha_center.tga"], color: Some((255, 250, 220)), rp_flags: true),
+        // 11: Jupitel and Yufitel hits (thunder_center, twirl_soft, thunder_ball_a-d).
+        15: (preset: Orbit, textures: ["effect\\thunder_center.bmp"], color: Some((200, 220, 255)), rp_flags: true),
+        // 9: the cones (decoded by w3-e2 for the cast path), drawn here as a preset.
+        13: (preset: RisingPillar, textures: ["effect\\ring_blue.tga"]),
+        // Bash, Signum, Turn Undead, Sonic Blow, Over Thrust.
+        4: (preset: Burst, textures: ["effect\\alpha_center.tga"], color: Some((255, 230, 230))),
+        // Frost Diver, Storm Gust (ice.tga), Earth Spike, Grimtooth (stone.bmp).
+        9: (preset: Spray, textures: ["effect\\stone.bmp"], color: Some((200, 170, 130))),
+        // Magnum Break (대폭발.tga).
+        14: (preset: Ring, textures: ["effect\\alpha_center.tga"], color: Some((255, 180, 90))),
+        // Steal (particle7.spr).
+        6: (preset: SpriteParticle, textures: ["effect\\whitelight.tga"], rp_flags: true),
+        // Safety Wall (the wall column of EF_GLASSWALL2 315): a one-cell column of light while the wall stands. The prim's own
+        // motion, texture and life are not decoded (textures / life are `Expr` in the table). draw_size 10 = one cell wide: the
+        // type's draw size is a width unit (4..16 over its sites), so it scales the preset's half size 4.0 by draw_size / 16
+        // (w3-f13: as a plain factor it made an 8-cell white block).
+        60: (preset: LightColumn, textures: ["effect\\alpha_center.tga"], color: Some((150, 200, 255)), persist: true, draw_size_scale: 0.0625, rp_flags: true),
+        // Sanctuary / Magnus bottom circle (EF_BOTTOM_SANC 319, EF_BOTTOM_MAG 318): a ground circle for the unit's life. Texture
+        // `Expr` in the table; the white ring stands in.
+        64: (preset: Disc, textures: ["effect\\ring_white.tga"], color: Some((255, 240, 160)), persist: true, rp_flags: true),
+        // fix-warp-portal: type 65 (the light curtains of EF_WARPZONE2 321 and its red twin 1185; only those two use it) is drawn by the
+        // per-site rows below (`sites:`), together with the warp's ground ring (type 12) and sparkle (type 7).
+        // ---- w3-e3-4-preset-tuning-1: data only, picked by the skills each type completes (kind counts: work\phase2\w3\handoff-w3-e3-4-preset-tuning-1.md). ----
+        // 30 sites: the heal family (EF_HEAL*, HPTIME, CLEARTIME, FROSTMYSTY ..): pok1 / pok3 crosses rising from the body.
+        59: (preset: RisingPillar, textures: ["effect\\pok1.tga"], rp_flags: true),
+        // 11: Intimidate and the Rogue coin throws (white01 / white03).
+        43: (preset: Burst, textures: ["effect\\white01.bmp"], color: Some((255, 240, 200)), rp_flags: true),
+        // 8: Bash 3D, Kouenka, True Sight: a ring of light thrown from the body.
+        89: (preset: Ring, textures: ["effect\\alpha_center.tga"], color: Some((255, 230, 200)), rp_flags: true),
+        // 18: the begin-spell circles (EF_BEGINSPELL2/3/5, element changes, Chain Holy): textures computed at run time.
+        23: (preset: GroundCircle, textures: ["effect\\ring_white.tga"], color: Some((255, 255, 220)), rp_flags: true),
+        // 15: Demonic Fire, the Spirit plants: flames / sparks drifting up from the cell.
+        153: (preset: RisingPillar, textures: ["effect\\whitelight.tga"], color: Some((255, 190, 100))),
+        // 9: Soul Strike, Energy / Blood Drain, Water Ball (particle1.spr / Waterball.spr in the site).
+        8: (preset: SpriteParticle, textures: ["effect\\whitelight.tga"], rp_flags: true),
+        // 7: the Alchemist chemical dash lines (line3 / line3y in the site).
+        56: (preset: Burst, textures: ["effect\\line3.tga"], rp_flags: true),
+        // 4: Shield Boomerang, Tanji (blue_ivy).
+        42: (preset: Orbit, textures: ["effect\\blue_ivy.bmp"], rp_flags: true),
+        // 1: Chemical Protection (shockwave_c).
+        54: (preset: Ring, textures: ["effect\\shockwave_c.bmp"], rp_flags: true),
+        // 6: Guard, Immune Property, Max Pain (guardK2 / a01, size 11): a big ring on the ground.
+        61: (preset: GroundCircle, textures: ["effect\\ring_white.tga"], color: Some((200, 220, 255)), rp_flags: true),
+        // 5: Triple Attack, Dark Piercing (cloud11 / alpha_center).
+        69: (preset: Burst, textures: ["effect\\cloud11.tga"], rp_flags: true),
+        // 2: Defender, Reflect Shield (radius 40): sparks circling the body.
+        24: (preset: Orbit, textures: ["effect\\ring_blue.tga"], color: Some((200, 220, 255)), rp_flags: true),
+        // 3: Light Print sprites.
+        167: (preset: SpriteParticle, textures: ["effect\\whitelight.tga"], rp_flags: true),
+        // 4: Hit lines (white02).
+        100: (preset: Burst, textures: ["effect\\white02.bmp"], rp_flags: true),
+        // 6: Bash, Signum, Turn Undead, Flasher, Haste Up, Summon Slave (alpha_center flash).
+        3: (preset: Burst, textures: ["effect\\alpha_center.tga"]),
+        // 22: Aspersio, warps, Heal SP, cones: particle1.spr circling.
+        7: (preset: Orbit, textures: ["effect\\whitelight.tga"], rp_flags: true),
+        // 3: Steel Body / Golden Body (super1..5).
+        35: (preset: RisingPillar, textures: ["effect\\super1.bmp"], color: Some((255, 230, 150)), rp_flags: true),
+        // 4: Line Link (cloud11 / alpha_center).
+        38: (preset: Beam, textures: ["effect\\cloud11.tga"], rp_flags: true),
+        // 4: Teihit hits.
+        44: (preset: Burst, textures: ["effect\\alpha_center.tga"], color: Some((255, 240, 220)), rp_flags: true),
+        // ---- w3-e3-9-old-effects-batch2: data only. draw_size_scale 0: the sites' 0x318 is not a quad size for these types (62: radius = [0x348] - [0x318]; 88: 0x690556 compares it with 113.0 to pick the frame step; 21/154 use it as motion state), so the preset size stays. Decoded from the update functions (binscan dis; handoff-w3-e3-9 section 3): the class of
+        // each type (slot envelope, spin, growth) picks the preset; the exact easing is not rebuilt (enhanced looks allowed). ----
+        // 21 (Snow 162, 0x68F060): falling flakes, sprite ef_snow.spr in the site; two per step.
+        21: (preset: Fall, textures: ["effect\\whitelight.tga"], draw_size_scale: 0.0, rp_flags: true),
+        // 88 (Pressure / Slim / Stasis / Groundshake, update 0x690509): four 0xB4 slots, +1 counter per step; frame +6/+2 for 10 steps,
+        // size x1.07 per step, then the frame winds back: a flash that swells around the body.
+        88: (preset: Ring, textures: ["effect\\whitelight.tga"], color: Some((255, 240, 200)), draw_size_scale: 0.0, rp_flags: true),
+        // 92 (Soul Breaker 2 409, update 0x691D36): four slots (0x3EA) of purpleslash.tga, size x1.02 / x1.04: a slash across the target.
+        92: (preset: SpriteParticle, textures: ["effect\\purpleslash.tga"], color: Some((230, 180, 255)), draw_size_scale: 0.0, rp_flags: true),
+        // 86 (Soul Breaker 361, 720, 733, Xeno Slasher 1082; update 0x691B63, the 92 slot code): sonic_wave1-4.tga waves.
+        86: (preset: Ring, textures: ["effect\\sonic_wave1.tga"], color: Some((220, 220, 255)), draw_size_scale: 0.0, rp_flags: true),
+        // 46 (Chimto 267 / 723, Fvoice 606, Wink 607; update 0x692A0C): animated sprites (.spr/.act of the site) with an alpha 200 body.
+        46: (preset: SpriteParticle, textures: ["effect\\whitelight.tga"], draw_size_scale: 0.0, rp_flags: true),
+        // 62 (Portal 2-5, Big Portal, Storm Kick, Wind; update 0x6903D2 -> 0x6A5340): cloud11.tga slots turning +5 deg and growing +3
+        // per step, fading from step 50.
+        62: (preset: Orbit, textures: ["effect\\cloud11.tga"], color: Some((220, 230, 255)), draw_size_scale: 0.0, rp_flags: true),
+        // 99 (Double Gumgang 418 / 485 / 486; update 0x692794 -> 0x69E840): super1-4.bmp flashes.
+        99: (preset: RisingPillar, textures: ["effect\\super1.bmp"], color: Some((255, 230, 150)), draw_size_scale: 0.0, rp_flags: true),
+        // 108 (Flower Cast 488, update 0x68F480): five petal slots on circles of heights 27..30 (speeds 4.5..5.5).
+        108: (preset: Orbit, textures: ["effect\\whitelight.tga"], color: Some((255, 190, 220)), draw_size_scale: 0.0, rp_flags: true),
+        // 58 (First Aid 309, update 0x692CD3): pikapika2.bmp sparkles.
+        58: (preset: Burst, textures: ["effect\\pikapika2.bmp"], color: Some((255, 255, 220)), draw_size_scale: 0.0, rp_flags: true),
+        // 172 (Bleeding 669, Crystal Blue 673, update 0x6934FC -> 0x6A0780): white02.bmp flashes.
+        172: (preset: Burst, textures: ["effect\\white02.bmp"], draw_size_scale: 0.0, rp_flags: true),
+        // 82 (Light Sphere 348 / 381, Tarot cards 523-528; update 0x6936C7 -> 0x69C8E0): turning sprites (360 degree sweep).
+        82: (preset: Orbit, textures: ["effect\\whitelight.tga"], draw_size_scale: 0.0, rp_flags: true),
+        // 146 (Heal N 832 / 943, 1678; update 0x68FACA -> 0x6C9160): alpha envelope 0.4..0.9 rising from the body like the heal family.
+        146: (preset: RisingPillar, textures: ["effect\\pok1.tga"], draw_size_scale: 0.0, rp_flags: true),
+        // 159 (Prime Charge 882, 908-910; update 0x692C8B -> 0x6C9500): energy gathering (x0.99 decay).
+        159: (preset: Orbit, textures: ["effect\\whitelight.tga"], color: Some((255, 230, 180)), draw_size_scale: 0.0, rp_flags: true),
+        // 132 (Circle Power 757, 861-877, 1122; update 0x6917AC): circle slots.
+        132: (preset: GroundCircle, textures: ["effect\\ring_white.tga"], draw_size_scale: 0.0, rp_flags: true),
+        // 45 (Teihit 2 264, Back Stab 275; update 0x693508 -> 0x6A4260): thunder_center.bmp flash.
+        45: (preset: Burst, textures: ["effect\\thunder_center.bmp"], color: Some((255, 240, 220)), draw_size_scale: 0.0, rp_flags: true),
+        // 154 (Chemical V 854 / 858 / 863 / 1584; update 0x69309E -> 0x6C8750): four slots, alpha +13 per step for 15 steps (cap 255), held to
+        // step 20, then -3 per step; the quad is placed from the view scroll (0x168 / 0x1C2 minus 0x30 / 0x2C of the camera).
+        154: (preset: LightColumn, textures: ["effect\\alpha_center.tga"], color: Some((200, 255, 200)), draw_size_scale: 0.0, rp_flags: true),
+        // ---- w5-fix-7 (D30): prim types that had no row and drew nothing ----
+        // 25 (EF_BEGINSPELL4 / 7 Magic_Green / Magic_Violet, 1664, 1709; update 0x695A80, render case 0x6AE7F5 = the render of 23 / 30 / 31 -> 0x6A9210): the
+        // begin-spell circle, drawn like type 23 (same render). The site's own texture replaces the fallback.
+        25: (preset: GroundCircle, textures: ["effect\\ring_white.tga"], rp_flags: true),
+        // 39 (Land Protector 242 kind 1, Spider Web 404 kind 2, 671 / 672 kind 3, Manhole 822 / 825 kind 4, Maelstrom 828 kinds 10 / 11 / 12; launcher
+        // 0x70FE00 takes the kind from [ebp+0xC] and stores it as (float) at 0x40C, which the row carries; update inline 0x6927A0; render case 0x6AE541 ->
+        // 0x6A6EE0, which pushes the RP flags): the ground square. 0x318 is only a mode test there (111 for kind 3), so draw_size_scale 0 keeps it out of
+        // the size. Per kind (init 0x70FE00, update 0x6927A0): radius = 0x468 in exe units (10 per cell; the four corners are drawn at 0.8..1.0 of it from
+        // the centre), spin = degrees per tick of 0x3F8 (kind 4: 6, kinds 10 / 11 / 12: 3, none for 1 / 2 / 3), pulse = degrees per tick of 0x466 (kind 2: 1;
+        // 1 / 3 / 4: 3; none for 10 / 11 / 12, whose 0x466 starts at 0), swing = kind 10 only: 0x468 -= 0.3 per tick while 0x3F8 <= 180, else += 0.3 (a 120
+        // tick wave, 18 of 30). The angle a square starts at (0x3F8, a run-time value) is not decoded: it starts at 0.
+        39: (preset: GroundSpin, textures: ["effect\\ring_white.tga"], persist: true, draw_size_scale: 0.0, rp_flags: true, kind_default: 1, kinds: {
+            1: (radius: 7.0, pulse: 3.0),
+            2: (radius: 12.0, pulse: 1.0),
+            3: (radius: 10.0, pulse: 3.0),
+            4: (radius: 12.0, spin: 6.0, pulse: 3.0),
+            10: (radius: 30.0, spin: 3.0, swing: 0.6),
+            11: (radius: 28.0, spin: 3.0),
+            12: (radius: 20.0, spin: 3.0),
+        }),
+    },
+    // Per exe site (the `site:` address of a row's prim) rows that replace the type's: type 16 is the oriented quad of the bolts but also
+    // the Inc AGI glow and others, so only the decoded bolt sites use the arrow preset.
+    sites: {
+        // Cold Bolt 26 (icearrow.tga), Fire Bolt 31 (불화살1-6.tga): the textures come from the site.
+        0x6E79EF: (preset: BoltArrow),
+        0x6E0300: (preset: BoltArrow),
+        // The four sites of the warp effects (321 blue, 1185 red; no other effect uses them). Ground glow (type 12, no texture of its own:
+        // alpha_down.tga), curtains (type 65, tinted red by the 1185 texture), sparkle (type 7, one emitter per launch, every 10 steps).
+        0x7352E7: (preset: WarpGround, persist: true, textures: ["effect\\alpha_down.tga"]),
+        0x734593: (preset: WarpCurtain, persist: true, draw_size_scale: 0.0, texture_colors: {"effect\\ring_red.tga": (255, 0, 0)}),
+        0x734C3F: (preset: WarpCurtainInner, persist: true, draw_size_scale: 0.0, texture_colors: {"effect\\ring_red.tga": (255, 0, 0)}),
+        0x73542B: (preset: GroundSparkle),
+    },
+)

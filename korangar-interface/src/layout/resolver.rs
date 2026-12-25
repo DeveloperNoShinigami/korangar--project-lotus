@@ -7,6 +7,9 @@ pub struct Resolver<'a, App: Application> {
     used_height: f32,
     gaps: f32,
     text_layouter: &'a App::TextLayouter,
+    /// Pixel scale of a fixed layout (see [`FixedLayout`](crate::components::fixed_layout::FixedLayout)). `1.0`
+    /// everywhere else.
+    fixed_scale: f32,
 }
 
 impl<App> Clone for Resolver<'_, App>
@@ -19,6 +22,7 @@ where
             used_height: self.used_height,
             gaps: self.gaps,
             text_layouter: self.text_layouter,
+            fixed_scale: self.fixed_scale,
         }
     }
 }
@@ -33,7 +37,19 @@ where
             used_height: 0.0,
             gaps,
             text_layouter,
+            fixed_scale: 1.0,
         }
+    }
+
+    /// Pixel scale set by the enclosing fixed layout (`1.0` outside of one).
+    pub fn fixed_scale(&self) -> f32 {
+        self.fixed_scale
+    }
+
+    /// Set the pixel scale handed down to the children of a fixed layout.
+    pub fn with_fixed_scale(mut self, fixed_scale: f32) -> Self {
+        self.fixed_scale = fixed_scale;
+        self
     }
 
     fn push_gaps(&mut self) {
@@ -127,6 +143,7 @@ where
             used_height: 0.0,
             gaps,
             text_layouter: self.text_layouter,
+            fixed_scale: self.fixed_scale,
         };
 
         let layout_info = f(&mut inner);
@@ -168,6 +185,7 @@ where
             used_height: 0.0,
             gaps,
             text_layouter: self.text_layouter,
+            fixed_scale: self.fixed_scale,
         };
 
         let layout_info = f(&mut inner);
@@ -207,6 +225,7 @@ where
             used_height: 0.0,
             gaps: self.gaps,
             text_layouter: self.text_layouter,
+            fixed_scale: self.fixed_scale,
         };
 
         let layout_info = f(&mut inner);

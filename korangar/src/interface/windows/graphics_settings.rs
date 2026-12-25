@@ -1,4 +1,6 @@
 use korangar_interface::window::{CustomWindow, Window};
+use crate::interface::skin::selectors::SETTINGS_DESIGN;
+use crate::interface::skin::{recipe, selectors};
 use rust_state::Path;
 
 use crate::interface::windows::WindowClass;
@@ -165,6 +167,11 @@ where
                 state: self.settings_path.high_quality_interface(),
                 event: Toggle(self.settings_path.high_quality_interface()),
             },
+            state_button! {
+                text: "Enhanced effects",
+                state: self.settings_path.enhanced_effects(),
+                event: Toggle(self.settings_path.enhanced_effects()),
+            },
         );
 
         window! {
@@ -172,6 +179,10 @@ where
             class: Self::window_class(),
             theme: InterfaceThemeType::InGame,
             closable: true,
+            frame: selectors::frame(recipe::SETTINGS),
+            title_height: selectors::sized(theme().window().title_height(), 17.0, SETTINGS_DESIGN),
+            minimum_width: selectors::sized(theme().window().minimum_width(), SETTINGS_DESIGN.0, SETTINGS_DESIGN),
+            maximum_width: selectors::sized(theme().window().maximum_width(), SETTINGS_DESIGN.0, SETTINGS_DESIGN),
             elements,
         }
     }

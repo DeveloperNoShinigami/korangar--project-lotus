@@ -1,0 +1,11 @@
+# Effect registry (w3-e1-effect-registry): CEffectMgr::Launch id table (0x96ACA0), the STR path switch 0x9997A0 with the
+# mineffect paths, hat effects (Lua) and the 4th job effects of ez2streffect.bson. 0x01F3 launches an id on an entity.
+name = "effect_registry"
+type_name = "EffectRegistry"
+window_classes = []
+network_event = true      # NetworkEvent::EffectRegistry(EffectRegistryEvent), handler in network.rs
+input_event = false
+mcp_ops = true            # Op::EffectRegistry(EffectRegistryOp), tool kg_effect in mcp/tools/effect_registry.rs
+packets = "effect_registry"
+claims = ["0x01F3","0x0A3B"]   # packet-ownership.csv: moved from w1-r06-effects to w3-e1-effect-registry
+takes_over_noops = ["DisplaySpecialEffectPacket"]

@@ -1,0 +1,11 @@
+# Companion Lua AI host (w4-r29-companion-ai): the client hosts AI\AI.lua (homunculus) and AI\AI_M.lua (mercenary) like kro_c1.exe
+# (loader 0x825F10, API registration 0x826210 / 0x826290, tick 0x826010). 0x0232 / 0x0233 / 0x0234 stay owned by r07 / r20: this slice
+# only calls their senders, so it claims no packet.
+name = "companion_ai"
+type_name = "CompanionAi"
+window_classes = []
+network_event = false
+input_event = true
+mcp_ops = true            # Op::CompanionAi(CompanionAiOp), tool kg_companion_ai in mcp/tools/companion_ai.rs
+claims = []
+takes_over_noops = []

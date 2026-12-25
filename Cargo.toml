@@ -1,3 +1,5 @@
+cargo-features = ["trim-paths"]
+
 [workspace]
 resolver = "3"
 members = ["korangar", "ragnarok-*", "korangar-*"]
@@ -67,7 +69,13 @@ wgpu = "29"
 winit = "0.30"
 
 [profile.release]
+# thin, not fat (w2-perf, 2026-10-07): fat LTO + codegen-units = 1 took 76 min instead of 27 min on both build
+# slots; test clients are GPU bound, so no runtime gain is expected. panic stays unwind (catch_unwind is used).
 lto = "thin"
+# Do not embed the build machine's paths (cargo registry, workspace) in the
+# executables; panic messages and debug info would otherwise leak them. This is
+# cargo's `--remap-path-prefix` handling.
+trim-paths = "all"
 
 [profile.dev.build-override]
 opt-level = 3
@@ -84,7 +92,11 @@ opt-level = 3
 debug-assertions = false
 
 [profile.dev.package.korangar]
+# opt-level 0 on purpose (w2-perf, 2026-10-07): opt-level 1 made the first korangar build 32 min and
+# one-line rebuilds 2.6x slower without a measurable frame-rate or MCP latency gain (test clients are GPU bound).
 opt-level = 0
+# Full debuginfo at opt-level 0 makes libkorangar.rlib 4.4 GB and rust-lld rejects it as a malformed archive.
+debug = "line-tables-only"
 
 [profile.dev.package.korangar-audio]
 opt-level = 3

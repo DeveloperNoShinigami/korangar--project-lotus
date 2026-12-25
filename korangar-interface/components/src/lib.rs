@@ -27,6 +27,7 @@ pub fn window(token_stream: TokenStream) -> TokenStream {
         maximum_height: { korangar_interface::theme::theme().window().maximum_height() },
         theme: !,
         class: { None },
+        frame: { korangar_interface::window::WindowFrame::Flat },
         elements: !,
     });
 
@@ -189,6 +190,18 @@ pub fn field(token_stream: TokenStream) -> TokenStream {
         horizontal_alignment: { korangar_interface::theme::theme().field().horizontal_alignment() },
         vertical_alignment: { korangar_interface::theme::theme().field().vertical_alignment() },
         overflow_behavior: { korangar_interface::theme::theme().field().overflow_behavior() },
+    });
+
+    macro_impl(token_stream.into()).into()
+}
+
+#[proc_macro]
+pub fn fixed_layout(token_stream: TokenStream) -> TokenStream {
+    create_component_macro!(korangar_interface::components::fixed_layout::FixedLayout, {
+        width: !,
+        height: !,
+        scale: { 1.0f32 },
+        children: !,
     });
 
     macro_impl(token_stream.into()).into()

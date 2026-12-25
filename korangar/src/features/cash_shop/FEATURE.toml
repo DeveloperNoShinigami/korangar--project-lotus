@@ -1,0 +1,10 @@
+﻿# Cash shop, NPC cash shop and limited sale (w4-r23-cash-bank-misc): UICashShop* (tray button 0x0B6D), 0x0287/0x0288 NPC shop, bargain sale.
+name = "cash_shop"
+type_name = "CashShop"
+window_classes = ["CashShop", "CashShopSale"]
+network_event = true      # NetworkEvent::CashShop(CashShopEvent), handler in network.rs
+input_event = true        # InputEvent::CashShop(CashShopInput), handler in input.rs
+mcp_ops = true            # Op::CashShop(CashShopOp), tool kg_cash_shop in mcp/tools/cash_shop.rs
+packets = "cash_shop"
+takes_over_noops = []
+

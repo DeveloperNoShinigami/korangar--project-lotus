@@ -73,6 +73,10 @@ pub struct GraphicsEngine {
     surface: Option<Surface>,
     thread_pool: ThreadPool,
     shader_compiler: ShaderCompiler,
+    /// Capture the next presented frame (screenshots: MCP, Screenshot Trade).
+    screenshot_requested: bool,
+    /// Result of the last capture, until it is taken.
+    screenshot_result: Option<Result<image::RgbaImage, String>>,
 }
 
 struct EngineContext {
@@ -99,6 +103,7 @@ struct EngineContext {
     point_shadow_indicator_drawer: PointShadowIndicatorDrawer,
     light_culling_dispatcher: LightCullingDispatcher,
     forward_entity_drawer: ForwardEntityDrawer,
+    forward_ground_quad_drawer: ForwardGroundQuadDrawer,
     forward_indicator_drawer: ForwardIndicatorDrawer,
     forward_model_drawer: ForwardModelDrawer,
     water_wave_drawer: WaterWaveDrawer,
@@ -169,6 +174,8 @@ impl GraphicsEngine {
             surface: None,
             thread_pool,
             shader_compiler: descriptor.shader_compiler,
+            screenshot_requested: false,
+            screenshot_result: None,
         }
     }
 
@@ -328,6 +335,7 @@ impl GraphicsEngine {
                         );
                         let ForwardResources {
                             forward_entity_drawer,
+                            forward_ground_quad_drawer,
                             forward_indicator_drawer,
                             forward_model_drawer,
                         } = ForwardResources::create(
@@ -457,6 +465,7 @@ impl GraphicsEngine {
                         point_shadow_entity_drawer,
                         light_culling_dispatcher,
                         forward_entity_drawer,
+                        forward_ground_quad_drawer,
                         forward_indicator_drawer,
                         forward_model_drawer,
                         water_wave_drawer,
@@ -597,6 +606,7 @@ impl GraphicsEngine {
 
             let ForwardResources {
                 forward_entity_drawer,
+                forward_ground_quad_drawer,
                 forward_indicator_drawer,
                 forward_model_drawer,
             } = ForwardResources::create(
@@ -632,6 +642,7 @@ impl GraphicsEngine {
             );
 
             engine_context.forward_entity_drawer = forward_entity_drawer;
+            engine_context.forward_ground_quad_drawer = forward_ground_quad_drawer;
             engine_context.forward_indicator_drawer = forward_indicator_drawer;
             engine_context.forward_model_drawer = forward_model_drawer;
             engine_context.post_processing_effect_drawer = post_processing_effect_drawer;
@@ -849,6 +860,11 @@ impl GraphicsEngine {
             post_processing_command_buffer,
         );
 
+        // Read the finished frame back before presenting it (screenshot requested).
+        if std::mem::take(&mut self.screenshot_requested) {
+            self.screenshot_result = Some(self.capture_frame(&frame));
+        }
+
         // Schedule the presentation of the frame.
         // We do not call `Windows::pre_present_notify()` here, since it will force a
         // framerate limit under Wayland, even when the user would want to have
@@ -856,6 +872,131 @@ impl GraphicsEngine {
         frame.present();
 
         self.frame_pacer.end_frame_stage(self.cpu_stage, Instant::now());
+    }
+
+    /// Capture the next rendered frame.
+    pub fn request_screenshot(&mut self) {
+        self.screenshot_requested = true;
+    }
+
+    /// The captured frame, once one was rendered.
+    pub fn take_screenshot(&mut self) -> Option<Result<image::RgbaImage, String>> {
+        self.screenshot_result.take()
+    }
+
+    /// Copies the swapchain image into a buffer and waits
+    /// for the GPU. This blocks the main thread for about one frame, and only
+    /// when a screenshot was requested.
+    fn capture_frame(&self, frame: &SurfaceTexture) -> Result<image::RgbaImage, String> {
+        use wgpu::{BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, MapMode, TextureUsages};
+
+        let texture = &frame.texture;
+        if !texture.usage().contains(TextureUsages::COPY_SRC) {
+            return Err("the surface does not support COPY_SRC, so frames cannot be read back".to_owned());
+        }
+
+        let width = texture.width();
+        let height = texture.height();
+        let format = texture.format();
+        let bytes_per_pixel = match format {
+            TextureFormat::Bgra8Unorm
+            | TextureFormat::Bgra8UnormSrgb
+            | TextureFormat::Rgba8Unorm
+            | TextureFormat::Rgba8UnormSrgb
+            | TextureFormat::Rgb10a2Unorm => 4,
+            TextureFormat::Rgba16Float => 8,
+            other => return Err(format!("unsupported surface format for screenshots: {other:?}")),
+        };
+
+        let unpadded_bytes_per_row = width * bytes_per_pixel;
+        let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT;
+
+        let buffer = self.device.create_buffer(&BufferDescriptor {
+            label: Some("mcp screenshot"),
+            size: padded_bytes_per_row as u64 * height as u64,
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = self.device.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("mcp screenshot"),
+        });
+        encoder.copy_texture_to_buffer(
+            TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: Origin3d::ZERO,
+                aspect: TextureAspect::All,
+            },
+            TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit([encoder.finish()]);
+
+        let slice = buffer.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        let _ = self.device.poll(PollType::Wait {
+            submission_index: None,
+            timeout: Some(Duration::from_secs(5)),
+        });
+        receiver
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "timed out waiting for the GPU".to_owned())?
+            .map_err(|error| format!("failed to map the screenshot buffer: {error}"))?;
+
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        {
+            let data = slice.get_mapped_range();
+            for row in data.chunks(padded_bytes_per_row as usize).take(height as usize) {
+                let row = &row[..unpadded_bytes_per_row as usize];
+                match format {
+                    TextureFormat::Bgra8Unorm | TextureFormat::Bgra8UnormSrgb => {
+                        for pixel in row.chunks_exact(4) {
+                            pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+                        }
+                    }
+                    TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb => {
+                        for pixel in row.chunks_exact(4) {
+                            pixels.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+                        }
+                    }
+                    TextureFormat::Rgb10a2Unorm => {
+                        for pixel in row.chunks_exact(4) {
+                            let packed = u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
+                            let channel = |shift: u32| (((packed >> shift) & 0x3FF) >> 2) as u8;
+                            pixels.extend_from_slice(&[channel(0), channel(10), channel(20), 255]);
+                        }
+                    }
+                    _ => {
+                        // Rgba16Float: linear values, convert to sRGB bytes.
+                        for pixel in row.chunks_exact(8) {
+                            let channel = |index: usize| {
+                                let half = u16::from_le_bytes([pixel[index * 2], pixel[index * 2 + 1]]);
+                                fast_srgb8::f32_to_srgb8(half_to_f32(half).clamp(0.0, 1.0))
+                            };
+                            pixels.extend_from_slice(&[channel(0), channel(1), channel(2), 255]);
+                        }
+                    }
+                }
+            }
+        }
+        buffer.unmap();
+
+        image::RgbaImage::from_raw(width, height, pixels).ok_or_else(|| "screenshot buffer has the wrong size".to_owned())
     }
 
     // We currently use unstable sort, since it's the only way to sort without
@@ -925,6 +1066,12 @@ impl GraphicsEngine {
             submission_index: None,
             timeout: Some(Duration::from_secs(10)),
         });
+        // A loader thread's submit can have resolved the readbacks, with their
+        // unmapping callbacks still running on that thread.
+        if let Some(engine_context) = self.engine_context.as_ref() {
+            engine_context.global_context.picker_value_buffer.wait_for_read(&self.device);
+            engine_context.global_context.partition_value_buffer.wait_for_read(&self.device);
+        }
         self.queue.submit([
             prepare_command_buffer,
             interface_command_buffer,
@@ -955,6 +1102,10 @@ impl GraphicsEngine {
     #[cfg_attr(feature = "debug", korangar_debug::profile)]
     fn prepare_frame_data(&mut self, instruction: &RenderInstruction) -> CommandBuffer {
         let context = self.engine_context.as_mut().unwrap();
+        // The depth tested effect quads read this frame's forward depth texture (recreated on resize).
+        context
+            .post_processing_effect_drawer
+            .set_depth_texture(context.global_context.forward_depth_texture.get_texture_view());
 
         // We spawn a task for all the potentially long-running prepare functions.
         self.thread_pool.in_place_scope(|scope| {
@@ -965,6 +1116,7 @@ impl GraphicsEngine {
             scope.spawn(|_| {
                 context.forward_entity_drawer.prepare(&self.device, instruction);
                 context.forward_model_drawer.prepare(&self.device, instruction);
+                context.forward_ground_quad_drawer.prepare(&self.device, instruction);
             });
             scope.spawn(|_| {
                 context.interface_rectangle_drawer.prepare(&self.device, instruction);
@@ -1017,6 +1169,7 @@ impl GraphicsEngine {
         visitor.upload(&mut context.post_processing_effect_drawer);
         visitor.upload(&mut context.forward_entity_drawer);
         visitor.upload(&mut context.forward_model_drawer);
+        visitor.upload(&mut context.forward_ground_quad_drawer);
         visitor.upload(&mut context.water_wave_drawer);
         visitor.upload(&mut context.post_processing_rectangle_drawer);
 
@@ -1248,6 +1401,12 @@ impl GraphicsEngine {
                 engine_context
                     .forward_indicator_drawer
                     .draw(&mut render_pass, instruction.indicator.as_ref());
+
+                // Ground quads (navigation arrows / marker): blended into the colour target,
+                // depth tested against the opaque models, no depth write.
+                engine_context
+                    .forward_ground_quad_drawer
+                    .draw(&mut render_pass, instruction.ground_quads);
 
                 engine_context.forward_entity_drawer.draw(&mut render_pass, ForwardEntityDrawData {
                     entities: instruction.entities,
@@ -1486,6 +1645,7 @@ impl UploadVisitor<'_> {
 
 struct ForwardResources {
     forward_entity_drawer: ForwardEntityDrawer,
+    forward_ground_quad_drawer: ForwardGroundQuadDrawer,
     forward_indicator_drawer: ForwardIndicatorDrawer,
     forward_model_drawer: ForwardModelDrawer,
 }
@@ -1500,6 +1660,14 @@ impl ForwardResources {
         forward_pass_context: &ForwardRenderPassContext,
     ) -> Self {
         let forward_entity_drawer = ForwardEntityDrawer::new(
+            capabilities,
+            device,
+            queue,
+            shader_compiler,
+            global_context,
+            forward_pass_context,
+        );
+        let forward_ground_quad_drawer = ForwardGroundQuadDrawer::new(
             capabilities,
             device,
             queue,
@@ -1526,6 +1694,7 @@ impl ForwardResources {
 
         Self {
             forward_entity_drawer,
+            forward_ground_quad_drawer,
             forward_indicator_drawer,
             forward_model_drawer,
         }
@@ -1649,5 +1818,18 @@ impl PostProcessingResources {
             #[cfg(feature = "debug")]
             debug_rectangle_drawer,
         }
+    }
+}
+
+/// IEEE 754 half precision to `f32` (for `Rgba16Float`
+/// screenshots).
+fn half_to_f32(half: u16) -> f32 {
+    let sign = if half & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exponent = ((half >> 10) & 0x1F) as i32;
+    let mantissa = (half & 0x3FF) as f32;
+    match exponent {
+        0 => sign * mantissa * 2f32.powi(-24),
+        31 => sign * f32::INFINITY,
+        _ => sign * (1.0 + mantissa / 1024.0) * 2f32.powi(exponent - 15),
     }
 }

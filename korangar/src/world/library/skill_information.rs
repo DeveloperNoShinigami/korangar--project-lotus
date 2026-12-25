@@ -45,15 +45,22 @@ impl Table for SkillListInformation {
         let mut result = HashMap::new();
 
         for (skill_id, table) in skill_info_list.pairs::<u16, mlua::Table>().flatten() {
-            let file_name = table.get(1)?;
-            let name = table.get("SkillName").map(fix_encoding)?;
-            let maximum_level = table.get("MaxLv")?;
-            let can_select_level = table.get("bSeperateLv")?;
+            // A malformed entry (a loose mod file) is skipped, like the exe leaving what it can't read unset.
+            let (Ok(file_name), Ok(name), Ok(maximum_level), Ok(can_select_level)) = (
+                table.get(1),
+                table.get("SkillName").map(fix_encoding),
+                table.get("MaxLv"),
+                table.get("bSeperateLv"),
+            ) else {
+                #[cfg(feature = "debug")]
+                korangar_debug::logging::print_debug!("[warning] skipping malformed skill entry {} in SKILL_INFO_LIST", skill_id);
+                continue;
+            };
             let acquisition = match table.get::<String>("Type").ok().as_deref() {
                 Some("Quest") => SkillAcquisition::Quest,
                 Some("Soul") => SkillAcquisition::SoulLink,
                 None => SkillAcquisition::Job,
-                Some(unknown) => panic!("unknown skill type {}", unknown),
+                Some(_) => SkillAcquisition::Job,
             };
 
             result.insert(SkillId(skill_id), SkillListInformation {
@@ -63,6 +70,19 @@ impl Table for SkillListInformation {
                 can_select_level,
                 acquisition,
             });
+        }
+
+        // The original shows the English names of its data folder (R24 "Basic Skill"); `data\skillname_en.txt` holds
+        // them as SKID=name lines and replaces the Korean names of the GRF.
+        if let Ok(data) = korangar_loaders::FileLoader::get(game_file_loader, "data\\skillname_en.txt") {
+            let skid = globals.get::<mlua::Table>("SKID")?;
+            for (key, name) in String::from_utf8_lossy(&data).lines().filter(|line| !line.starts_with('#')).filter_map(|line| line.split_once('=')) {
+                if let Ok(skill_id) = skid.get::<u16>(key)
+                    && let Some(information) = result.get_mut(&SkillId(skill_id))
+                {
+                    information.name = name.to_owned();
+                }
+            }
         }
 
         Ok(result.compact())

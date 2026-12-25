@@ -3,10 +3,13 @@
 
 mod entity;
 mod event;
+mod events;
 mod hotkey;
 mod items;
 mod message;
+mod packet_lengths_20220406;
 mod packet_versions;
+mod requests;
 mod server;
 
 use std::net::{IpAddr, SocketAddr};
@@ -17,8 +20,8 @@ use event::{
     CharacterServerDisconnectedEvent, DisconnectedEvent, LoginServerDisconnectedEvent, MapServerDisconnectedEvent, NetworkEventList,
 };
 use ragnarok_bytes::encoding::UTF_8;
-use ragnarok_bytes::{ByteReader, ByteWriter, FromBytes};
-use ragnarok_packets::handler::{DuplicateHandlerError, HandlerResult, NoPacketCallback, PacketCallback, PacketHandler};
+use ragnarok_bytes::ByteWriter;
+use ragnarok_packets::handler::{DuplicateHandlerError, NoPacketCallback, PacketCallback, PacketHandler};
 use ragnarok_packets::*;
 use server::{ServerConnectCommand, ServerConnection};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,15 +30,18 @@ use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
 
-pub use self::entity::EntityData;
+pub use self::entity::{EntityData, EntityLookData};
 pub use self::event::{DisconnectReason, NetworkEvent};
+pub use self::events::*;
 pub use self::hotkey::HotkeyState;
 pub use self::items::{InventoryItem, InventoryItemDetails, ItemQuantity, NoMetadata, SellItem, ShopItem};
 pub use self::message::MessageColor;
-pub use self::packet_versions::SupportedPacketVersion;
+pub use self::packet_versions::{PacketLength, SupportedPacketVersion, UnhandledPacket, describe_unhandled_packet, packet_length};
 pub use self::server::{
     CharacterServerLoginData, LoginServerLoginData, NotConnectedError, UnifiedCharacterSelectionFailedReason, UnifiedLoginFailedReason,
 };
+use crate::packet_lengths_20220406::LENGTHS;
+use crate::packet_versions::{RECEIVE_BUFFER_SIZE, process_received};
 use crate::server::NetworkTaskError;
 
 /// Buffer for networking events. This struct exists to reduce heap allocations
@@ -45,6 +51,24 @@ pub struct NetworkEventBuffer(Vec<NetworkEvent>);
 impl NetworkEventBuffer {
     pub fn drain(&mut self) -> std::vec::Drain<'_, NetworkEvent> {
         self.0.drain(..)
+    }
+
+    /// Takes the events out of the buffer, so the caller can process them without keeping the buffer
+    /// borrowed. Give the vector back with [`Self::recycle`] to keep its allocation.
+    pub fn take(&mut self) -> Vec<NetworkEvent> {
+        std::mem::take(&mut self.0)
+    }
+
+    /// Queues `event` as if a server had sent it (dev tools, after [`NetworkingSystem::parse_map_server_packets`]).
+    pub fn push(&mut self, event: NetworkEvent) {
+        self.0.push(event);
+    }
+
+    /// Hands a (drained) vector from [`Self::take`] back.
+    pub fn recycle(&mut self, events: Vec<NetworkEvent>) {
+        if self.0.is_empty() {
+            self.0 = events;
+        }
     }
 }
 
@@ -90,12 +114,45 @@ pub struct NetworkingSystem<Callback> {
     character_server_connection: ServerConnection,
     map_server_connection: ServerConnection,
     packet_callback: Callback,
+    /// One stat-up request (0x00BB / 0x0B24) in flight at a time, until its 0x00BC answer ([this+0x2E4] of the exe).
+    stat_up_in_flight: bool,
 }
 
 impl NetworkingSystem<NoPacketCallback> {
     pub fn spawn() -> (Self, NetworkEventBuffer) {
         let (command_sender, time_synchronization) = Self::spawn_networking_thread(NoPacketCallback);
         Self::inner_new(command_sender, time_synchronization, NoPacketCallback)
+    }
+
+    /// Runs raw character server packets through the registered character server handlers (the dev tools feed packets a
+    /// test server never sends this way, e.g. the 0x0840 map list).
+    pub fn parse_character_server_packets(bytes: &[u8]) -> Result<Vec<NetworkEvent>, String> {
+        let mut handler = Self::create_character_server_packet_handler(NoPacketCallback, SupportedPacketVersion::_20220406).map_err(|error| format!("{error:?}"))?;
+        let mut reader = ragnarok_bytes::ByteReader::without_metadata(bytes);
+        let mut events = Vec::new();
+        while !reader.is_empty() {
+            match handler.process_one(&mut reader) {
+                ragnarok_packets::handler::HandlerResult::Ok(list) => events.extend(list.0),
+                ragnarok_packets::handler::HandlerResult::UnhandledPacket => return Err("unhandled packet".to_owned()),
+                _ => return Err("cut-off packet".to_owned()),
+            }
+        }
+        Ok(events)
+    }
+    /// Runs raw map server packets through the registered map server handlers (the dev tools feed packets a test
+    /// server never sends this way, e.g. the kRO-only stall packets).
+    pub fn parse_map_server_packets(bytes: &[u8]) -> Result<Vec<NetworkEvent>, String> {
+        let mut handler = Self::create_map_server_packet_handler(NoPacketCallback, SupportedPacketVersion::_20220406).map_err(|error| format!("{error:?}"))?;
+        let mut reader = ragnarok_bytes::ByteReader::without_metadata(bytes);
+        let mut events = Vec::new();
+        while !reader.is_empty() {
+            match handler.process_one(&mut reader) {
+                ragnarok_packets::handler::HandlerResult::Ok(list) => events.extend(list.0),
+                ragnarok_packets::handler::HandlerResult::UnhandledPacket => return Err("unhandled packet".to_owned()),
+                _ => return Err("cut-off packet".to_owned()),
+            }
+        }
+        Ok(events)
     }
 }
 
@@ -115,6 +172,7 @@ where
             character_server_connection: ServerConnection::Disconnected,
             map_server_connection: ServerConnection::Disconnected,
             packet_callback,
+            stat_up_in_flight: false,
         };
         let event_buffer = NetworkEventBuffer(Vec::new());
 
@@ -164,6 +222,7 @@ where
                                 |_| LoginServerKeepalivePacket::new(),
                                 Duration::from_secs(58),
                                 false,
+                                LENGTHS,
                                 thread_time_synchronization.clone(),
                             ));
 
@@ -190,6 +249,7 @@ where
                                 |_| CharacterServerKeepalivePacket::new(),
                                 Duration::from_secs(10),
                                 true,
+                                LENGTHS,
                                 thread_time_synchronization.clone(),
                             ));
 
@@ -221,6 +281,7 @@ where
                                 },
                                 Duration::from_secs(10),
                                 false,
+                                LENGTHS,
                                 thread_time_synchronization.clone(),
                             ));
 
@@ -289,6 +350,9 @@ where
         // Since our packet handler has no way of working with this, we need to add some special
         // logic.
         mut read_account_id: bool,
+        // Packet length table used to step over packets without handler (see `packet_versions::receive`). An
+        // empty table would keep the old behaviour of dropping the rest of the read.
+        length_table: &'static [(u16, i16)],
         time_synchronization: Arc<Mutex<TimeSynchronization>>,
     ) -> Result<(), NetworkTaskError>
     where
@@ -302,7 +366,7 @@ where
         // of a session to contain exactly the login packet, so delay the first ping
         // by one full period.
         interval.reset();
-        let mut buffer = [0u8; 8192];
+        let mut buffer = vec![0u8; RECEIVE_BUFFER_SIZE];
         let mut cut_off_buffer_base = 0;
         let mut events = Vec::new();
         let mut byte_writer = ByteWriter::with_encoding(UTF_8);
@@ -331,47 +395,25 @@ where
                         break Err(NetworkTaskError::ConnectionClosed);
                     }
 
-                    let data = &buffer[..cut_off_buffer_base + received_bytes];
-                    let mut byte_reader = ByteReader::without_metadata(data);
-                    byte_reader.set_encoding(UTF_8);
+                    let mut filled = cut_off_buffer_base + received_bytes;
 
                     if read_account_id {
-                        let account_id = AccountId::from_bytes(&mut byte_reader).unwrap();
+                        // The character server starts with the bare account id (4 bytes, no header).
+                        if filled < 4 {
+                            cut_off_buffer_base = filled;
+                            continue;
+                        }
+
+                        let account_id = AccountId(u32::from_le_bytes([buffer[0], buffer[1], buffer[2], buffer[3]]));
                         events.push(NetworkEvent::AccountId { account_id });
                         read_account_id = false;
+
+                        buffer.copy_within(4..filled, 0);
+                        filled -= 4;
                     }
 
-                    while !byte_reader.is_empty() {
-                        match packet_handler.process_one(&mut byte_reader) {
-                            HandlerResult::Ok(packet_events) => events.extend(packet_events.0.into_iter()),
-                            HandlerResult::PacketCutOff => {
-                                let packet_start = byte_reader.get_offset();
-                                let packet_end = cut_off_buffer_base + received_bytes;
-
-                                if packet_start == 0 {
-                                    // If the packet_start is 0, that means the packet is allegidly bigger than the MTU of a TCP packet.
-                                    // We limit the size of a packet to the MTU, to avoid getting stuck on packets that are parsed incorrectly.
-                                    // TODO: Call the packet callback?
-                                    cut_off_buffer_base = 0;
-                                    break;
-                                }
-
-                                buffer.copy_within(packet_start..packet_end, 0);
-                                cut_off_buffer_base = packet_end - packet_start;
-
-                                break;
-                            },
-                            // The packet callback can take care of handling these properly.
-                            HandlerResult::UnhandledPacket => {
-                                cut_off_buffer_base = 0;
-                                break
-                            },
-                            HandlerResult::InternalError(..) => {
-                                cut_off_buffer_base = 0;
-                                break
-                            },
-                        }
-                    }
+                    let processed = process_received(&mut packet_handler, length_table, &mut buffer, filled, &mut events);
+                    cut_off_buffer_base = processed.carried;
 
                     for event in events.drain(..) {
                         if let NetworkEvent::UpdateClientTick {client_tick,received_at} = &event && let Ok(mut time_synchronization) = time_synchronization.lock() {
@@ -519,6 +561,7 @@ where
             .send(byte_writer.into_inner())
             .expect("action receiver instantly dropped");
 
+        self.stat_up_in_flight = false;
         self.map_server_connection = ServerConnection::Connected {
             action_sender,
             event_receiver,
@@ -550,21 +593,21 @@ where
         matches!(self.map_server_connection, ServerConnection::Connected { .. })
     }
 
-    fn character_server_packet_version(&self) -> Result<SupportedPacketVersion, NotConnectedError> {
+    pub(crate) fn character_server_packet_version(&self) -> Result<SupportedPacketVersion, NotConnectedError> {
         match &self.character_server_connection {
             ServerConnection::Connected { packet_version, .. } => Ok(*packet_version),
             _ => Err(NotConnectedError),
         }
     }
 
-    fn map_server_packet_version(&self) -> Result<SupportedPacketVersion, NotConnectedError> {
+    pub(crate) fn map_server_packet_version(&self) -> Result<SupportedPacketVersion, NotConnectedError> {
         match &self.map_server_connection {
             ServerConnection::Connected { packet_version, .. } => Ok(*packet_version),
             _ => Err(NotConnectedError),
         }
     }
 
-    fn send_character_server_packet(&mut self, packet: impl CharacterServerPacket) -> Result<(), NotConnectedError> {
+    pub(crate) fn send_character_server_packet(&mut self, packet: impl CharacterServerPacket) -> Result<(), NotConnectedError> {
         match &mut self.character_server_connection {
             ServerConnection::Connected { action_sender, .. } => {
                 self.packet_callback.outgoing_packet(&packet);
@@ -578,7 +621,7 @@ where
         }
     }
 
-    fn send_map_server_packet(&mut self, packet: impl MapServerPacket) -> Result<(), NotConnectedError> {
+    pub(crate) fn send_map_server_packet(&mut self, packet: impl MapServerPacket) -> Result<(), NotConnectedError> {
         match &mut self.map_server_connection {
             ServerConnection::Connected { action_sender, .. } => {
                 self.packet_callback.outgoing_packet(&packet);
@@ -643,12 +686,15 @@ where
         }
     }
 
-    pub fn create_character(&mut self, slot: usize, name: String) -> Result<(), NotConnectedError> {
-        let hair_color = 0;
-        let hair_style = 0;
-        let start_job_id = JobId(0);
-        let sex = Sex::Male;
-
+    pub fn create_character(
+        &mut self,
+        slot: usize,
+        name: String,
+        sex: Sex,
+        hair_style: u16,
+        hair_color: u16,
+        start_job_id: JobId,
+    ) -> Result<(), NotConnectedError> {
         match self.character_server_packet_version()? {
             SupportedPacketVersion::_20220406 => self.send_character_server_packet(CreateCharacterPacket::new(
                 name,
@@ -661,18 +707,16 @@ where
         }
     }
 
-    pub fn delete_character(&mut self, character_id: CharacterId) -> Result<(), NotConnectedError> {
-        let email = "a@a.com".to_string();
-
+    pub fn delete_character(&mut self, character_id: CharacterId, email: String) -> Result<(), NotConnectedError> {
         match self.character_server_packet_version()? {
             SupportedPacketVersion::_20220406 => self.send_character_server_packet(DeleteCharacterPacket::new(character_id, email)),
         }
     }
 
-    pub fn switch_character_slot(&mut self, origin_slot: usize, destination_slot: usize) -> Result<(), NotConnectedError> {
+    pub fn switch_character_slot(&mut self, origin_slot: usize, destination_slot: usize, count: u16) -> Result<(), NotConnectedError> {
         match self.character_server_packet_version()? {
             SupportedPacketVersion::_20220406 => {
-                self.send_character_server_packet(SwitchCharacterSlotPacket::new(origin_slot as u16, destination_slot as u16))
+                self.send_character_server_packet(SwitchCharacterSlotPacket::new(origin_slot as u16, destination_slot as u16, count))
             }
         }
     }
@@ -823,41 +867,15 @@ where
         }
     }
 
-    pub fn add_friend(&mut self, name: String) -> Result<(), NotConnectedError> {
-        match self.map_server_packet_version()? {
-            SupportedPacketVersion::_20220406 => self.send_map_server_packet(AddFriendPacket::new(name)),
-        }
-    }
-
-    pub fn remove_friend(&mut self, account_id: AccountId, character_id: CharacterId) -> Result<(), NotConnectedError> {
-        match self.map_server_packet_version()? {
-            SupportedPacketVersion::_20220406 => self.send_map_server_packet(RemoveFriendPacket::new(account_id, character_id)),
-        }
-    }
-
-    pub fn reject_friend_request(&mut self, account_id: AccountId, character_id: CharacterId) -> Result<(), NotConnectedError> {
-        match self.map_server_packet_version()? {
-            SupportedPacketVersion::_20220406 => self.send_map_server_packet(FriendRequestResponsePacket::new(
-                account_id,
-                character_id,
-                FriendRequestResponse::Reject,
-            )),
-        }
-    }
-
-    pub fn accept_friend_request(&mut self, account_id: AccountId, character_id: CharacterId) -> Result<(), NotConnectedError> {
-        match self.map_server_packet_version()? {
-            SupportedPacketVersion::_20220406 => self.send_map_server_packet(FriendRequestResponsePacket::new(
-                account_id,
-                character_id,
-                FriendRequestResponse::Accept,
-            )),
-        }
-    }
-
     pub fn set_hotkey_data(&mut self, tab: HotbarTab, index: HotbarSlot, hotkey_data: HotkeyData) -> Result<(), NotConnectedError> {
         match self.map_server_packet_version()? {
             SupportedPacketVersion::_20220406 => self.send_map_server_packet(SetHotkeyData2Packet::new(tab, index, hotkey_data)),
+        }
+    }
+
+    pub fn shift_hotkey_row(&mut self, tab: HotbarTab, rowshift: u8) -> Result<(), NotConnectedError> {
+        match self.map_server_packet_version()? {
+            SupportedPacketVersion::_20220406 => self.send_map_server_packet(HotkeyRowShiftPacket::new(tab, rowshift)),
         }
     }
 
@@ -893,10 +911,26 @@ where
         }
     }
 
+    /// Sends the stat-up request unless one is still waiting for its 0x00BC answer (the exe keeps one in flight).
     pub fn request_stat_up(&mut self, stat_type: StatUpType) -> Result<(), NotConnectedError> {
-        match self.map_server_packet_version()? {
-            SupportedPacketVersion::_20220406 => self.send_map_server_packet(RequestStatUpPacket::new(stat_type)),
+        let version = self.map_server_packet_version()?;
+        if self.stat_up_in_flight {
+            return Ok(());
         }
+        match version {
+            // The trait stats (4th jobs) have their own request, 0x0B24 (exe sender 0x78B908).
+            SupportedPacketVersion::_20220406 => match stat_type.trait_request() {
+                Some((stat_type, amount)) => self.send_map_server_packet(RequestTraitStatUpPacket { stat_type, amount })?,
+                None => self.send_map_server_packet(RequestStatUpPacket::new(stat_type))?,
+            },
+        }
+        self.stat_up_in_flight = true;
+        Ok(())
+    }
+
+    /// The 0x00BC answer arrived: the next stat-up request may be sent.
+    pub fn stat_up_answered(&mut self) {
+        self.stat_up_in_flight = false;
     }
 
     pub fn level_up_skill(&mut self, skill_id: SkillId) -> Result<(), NotConnectedError> {
@@ -959,5 +993,85 @@ mod packet_handlers {
             entity_id: EntityId(0x1234_5678),
             emotion: 3,
         }]));
+    }
+
+    /// ZC_EQUIPMENT_EFFECT 0x0A3B (kro_c1.exe 0x7FADA0): aid, on/off byte, then u16 hat effect entries up to the length.
+    #[test]
+    fn equipment_effect_packet_yields_hat_effects() {
+        let mut handler = NetworkingSystem::create_map_server_packet_handler(NoPacketCallback, SupportedPacketVersion::_20220406).unwrap();
+        let bytes = [0x3B, 0x0A, 13, 0, 0x78, 0x56, 0x34, 0x12, 1, 2, 0, 5, 0];
+        let mut reader = ByteReader::without_metadata(&bytes);
+        let HandlerResult::Ok(events) = handler.process_one(&mut reader) else {
+            panic!("0x0A3B was not handled");
+        };
+        assert!(
+            matches!(events.0.as_slice(), [NetworkEvent::EffectRegistry(crate::EffectRegistryEvent::HatEffects { entity_id: EntityId(0x1234_5678), enabled: true, entries })] if entries == &[2, 5]),
+            "{:?}",
+            events.0
+        );
+    }
+
+    /// ZC_EQUIP_ARROW 0x013C as rAthena clif_arrowequip sends it (header, inventory index; the client index is the rAthena index + 2).
+    #[test]
+    fn equip_arrow_packet_yields_ammunition_event() {
+        let mut handler = NetworkingSystem::create_map_server_packet_handler(NoPacketCallback, SupportedPacketVersion::_20220406).unwrap();
+        // clif_arrowequip sends the 0x0983 EFST_CLIENT_ONLY_EQUIP_ARROW state first, clif_arrow_fail 0x013B follows.
+        let mut bytes = vec![0x83, 0x09];
+        bytes.extend_from_slice(&[0u8; 27]);
+        bytes.extend_from_slice(&[0x3C, 0x01, 0x05, 0x00, 0x3B, 0x01, 0x03, 0x00]);
+        let mut reader = ByteReader::without_metadata(&bytes);
+
+        assert!(matches!(handler.process_one(&mut reader), HandlerResult::Ok(_)), "0x0983 not consumed");
+        let HandlerResult::Ok(events) = handler.process_one(&mut reader) else {
+            panic!("0x013C was not handled");
+        };
+        assert!(matches!(handler.process_one(&mut reader), HandlerResult::Ok(_)), "0x013B not consumed");
+
+        assert!(
+            matches!(events.0.as_slice(), [NetworkEvent::Items(crate::ItemsEvent::AmmunitionEquipped { index })] if index.0 == 3),
+            "{:?}",
+            events.0
+        );
+    }
+}
+
+#[cfg(test)]
+mod accessible_maps_tests {
+    use super::*;
+
+    fn entry(status: i32, name: &str) -> Vec<u8> {
+        let mut bytes = status.to_le_bytes().to_vec();
+        let mut name = name.as_bytes().to_vec();
+        name.resize(16, 0);
+        bytes.extend(name);
+        bytes
+    }
+
+    fn packet(entries: &[Vec<u8>], extra: usize) -> Vec<u8> {
+        let body: Vec<u8> = entries.iter().flatten().copied().chain(std::iter::repeat(0).take(extra)).collect();
+        let mut bytes = 0x0840u16.to_le_bytes().to_vec();
+        bytes.extend(((body.len() + 4) as u16).to_le_bytes());
+        bytes.extend(body);
+        bytes
+    }
+
+    // 0x0840 (kro_c1.exe 0x00821945): statuses 0 / 1 / 0 keep the places 0 and 2.
+    #[test]
+    fn usable_maps_keep_their_place() {
+        let bytes = packet(&[entry(0, "prontera"), entry(1, "geffen"), entry(0, "payon")], 0);
+        let events = NetworkingSystem::<ragnarok_packets::handler::NoPacketCallback>::parse_character_server_packets(&bytes).unwrap();
+        match events.as_slice() {
+            [NetworkEvent::CharServer(CharServerEvent::AccessibleMaps { maps })] => {
+                assert_eq!(maps, &[(0, "prontera".to_owned()), (2, "payon".to_owned())]);
+            }
+            other => panic!("unexpected events {other:?}"),
+        }
+    }
+
+    #[test]
+    fn size_that_is_no_multiple_of_20_is_a_mismatch() {
+        let bytes = packet(&[entry(0, "prontera")], 3);
+        let events = NetworkingSystem::<ragnarok_packets::handler::NoPacketCallback>::parse_character_server_packets(&bytes).unwrap();
+        assert!(matches!(events.as_slice(), [NetworkEvent::CharServer(CharServerEvent::AccessibleMapsMismatch { size: 20 })]));
     }
 }

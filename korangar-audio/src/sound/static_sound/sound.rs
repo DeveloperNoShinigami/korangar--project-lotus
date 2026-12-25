@@ -114,4 +114,9 @@ impl Shared {
     pub(crate) fn set_state(&self, state: PlaybackState) {
         self.state.store(state as u8, Ordering::SeqCst);
     }
+
+    #[cfg(feature = "debug")]
+    pub(crate) fn position(&self) -> f64 {
+        f64::from_bits(self.position.load(Ordering::SeqCst))
+    }
 }

@@ -1,5 +1,6 @@
 #[cfg(feature = "debug")]
 use korangar_debug::logging::{Colorize, print_debug};
+use korangar_interface::components::drop_down::DropDownItem;
 use korangar_interface::element::StateElement;
 use ron::ser::PrettyConfig;
 use rust_state::RustState;
@@ -17,6 +18,60 @@ pub const MENU_THEMES_PATH: &str = "client/menu_themes";
 pub const IN_GAME_THEMES_PATH: &str = "client/in_game_themes";
 pub const WORLD_THEMES_PATH: &str = "client/world_themes";
 
+/// Which UI skin the menus use: the original client art or the flat Korangar look.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, RustState, StateElement)]
+pub enum SkinMode {
+    #[default]
+    Original,
+    Flat,
+}
+
+impl DropDownItem<SkinMode> for SkinMode {
+    fn text(&self) -> &str {
+        match self {
+            Self::Original => "original",
+            Self::Flat => "flat",
+        }
+    }
+
+    fn value(&self) -> SkinMode {
+        *self
+    }
+}
+
+/// Integer scale of the skin art (1x, 2x, 3x).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, RustState, StateElement)]
+pub enum SkinScale {
+    #[default]
+    X1,
+    X2,
+    X3,
+}
+
+impl SkinScale {
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::X1 => 1.0,
+            Self::X2 => 2.0,
+            Self::X3 => 3.0,
+        }
+    }
+}
+
+impl DropDownItem<SkinScale> for SkinScale {
+    fn text(&self) -> &str {
+        match self {
+            Self::X1 => "1x",
+            Self::X2 => "2x",
+            Self::X3 => "3x",
+        }
+    }
+
+    fn value(&self) -> SkinScale {
+        *self
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, RustState, StateElement)]
 pub struct InterfaceSettings {
     pub language: Language,
@@ -24,6 +79,10 @@ pub struct InterfaceSettings {
     pub menu_theme: String,
     pub in_game_theme: String,
     pub world_theme: String,
+    #[serde(default)]
+    pub skin: SkinMode,
+    #[serde(default)]
+    pub skin_scale: SkinScale,
 }
 
 impl Default for InterfaceSettings {
@@ -34,6 +93,8 @@ impl Default for InterfaceSettings {
             menu_theme: DEFAULT_THEME_NAME.to_string(),
             in_game_theme: DEFAULT_THEME_NAME.to_string(),
             world_theme: DEFAULT_THEME_NAME.to_string(),
+            skin: SkinMode::default(),
+            skin_scale: SkinScale::default(),
         }
     }
 }
@@ -89,6 +150,8 @@ pub struct InterfaceSettingsCapabilities {
     menu_themes: Vec<String>,
     in_game_themes: Vec<String>,
     world_themes: Vec<String>,
+    skin_modes: Vec<SkinMode>,
+    skin_scales: Vec<SkinScale>,
 }
 
 impl InterfaceSettingsCapabilities {
@@ -136,6 +199,8 @@ impl Default for InterfaceSettingsCapabilities {
             menu_themes: Self::load_themes(MENU_THEMES_PATH),
             in_game_themes: Self::load_themes(IN_GAME_THEMES_PATH),
             world_themes: Self::load_themes(WORLD_THEMES_PATH),
+            skin_modes: vec![SkinMode::Original, SkinMode::Flat],
+            skin_scales: vec![SkinScale::X1, SkinScale::X2, SkinScale::X3],
         }
     }
 }

@@ -11,6 +11,7 @@ use crate::frame::Frame;
 use crate::resampler::Resampler;
 use crate::sound::error::FromFileError;
 use crate::sound::symphonia::load_frames_from_buffer_ref;
+use crate::sound::wav::{self, Wave};
 use crate::sound::{Sound, SoundData};
 
 /// A piece of audio loaded into memory all at once.
@@ -43,8 +44,21 @@ impl StaticSoundData {
     }
 
     /// Loads a cursor wrapping audio file data into a [`StaticSoundData`].
+    /// Waves that the original client's Miles Sound System reads differently
+    /// from symphonia (IMA ADPCM, unplayable formats) go through [`wav`].
     pub(crate) fn from_cursor<T: AsRef<[u8]> + Send + Sync + 'static>(cursor: Cursor<T>) -> Result<StaticSoundData, FromFileError> {
-        Self::from_media_source(cursor)
+        let (sample_rate, frames) = match wav::decode(cursor.get_ref().as_ref()) {
+            None => return Self::from_media_source(cursor),
+            Some(Err(error)) => return Err(error),
+            Some(Ok(Wave::Decoded { sample_rate, frames })) => (sample_rate, frames),
+            // No frames: the sound starts and ends at once, like the sample Miles never fills.
+            Some(Ok(Wave::Silent)) => (0, Vec::new()),
+        };
+        Ok(Self {
+            sample_rate,
+            frames: frames.into(),
+            settings: StaticSoundSettings::default(),
+        })
     }
 
     /// Loads an audio file from a type that implements Symphonia's
@@ -99,16 +113,20 @@ impl StaticSoundData {
         })
     }
 
-    pub(super) fn split(mut self, backend_sample_rate: u32) -> (StaticSound, StaticSoundHandle) {
+    pub(super) fn split(self, backend_sample_rate: u32) -> (StaticSound, StaticSoundHandle) {
+        let sound = StaticSound::new(self.resampled(backend_sample_rate));
+        let shared = sound.shared();
+        (sound, StaticSoundHandle { shared })
+    }
+
+    /// The sound at the backend rate.
+    pub(crate) fn resampled(mut self, backend_sample_rate: u32) -> Self {
         if self.sample_rate != backend_sample_rate {
             let mut resampler = Resampler::new(self.sample_rate, backend_sample_rate);
             self.frames = resampler.resample_batch(&self.frames);
             self.sample_rate = backend_sample_rate;
         }
-
-        let sound = StaticSound::new(self);
-        let shared = sound.shared();
-        (sound, StaticSoundHandle { shared })
+        self
     }
 }
 

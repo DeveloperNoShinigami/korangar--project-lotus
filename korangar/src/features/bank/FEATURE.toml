@@ -1,0 +1,10 @@
+﻿# Bank (w4-r23-cash-bank-misc): UIBank_NewWnd 0x113 (0x09B6 open, 0x09A6/0x09A7/0x09A8/0x09A9/0x09AA).
+name = "bank"
+type_name = "Bank"
+window_classes = ["Bank"]
+network_event = true      # NetworkEvent::Bank(BankEvent), handler in network.rs
+input_event = true        # InputEvent::Bank(BankInput), handler in input.rs
+mcp_ops = true            # Op::Bank(BankOp), tool kg_bank in mcp/tools/bank.rs
+packets = "bank"
+takes_over_noops = []
+

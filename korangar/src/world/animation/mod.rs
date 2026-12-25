@@ -1,19 +1,26 @@
 use std::sync::Arc;
 
+/// Milliseconds per ACT interval unit (ACT Editor: interval 4 = 100 ms;
+/// official walk interval 4 shows 100 ms).
+pub const ACT_INTERVAL_MS: f32 = 25.0;
+
 use cgmath::{Array, Matrix4, Point3, Transform, Vector2, Vector3, Zero};
 use korangar_container::Cacheable;
 use korangar_interface::element::StateElement;
-use ragnarok_packets::{ClientTick, Direction, EntityId};
+use ragnarok_packets::{ClientTick, EntityId};
 use rust_state::RustState;
 
 #[cfg(feature = "debug")]
 use crate::graphics::DebugRectangleInstruction;
 use crate::graphics::{Color, EntityInstruction};
 use crate::loaders::Sprite;
-use crate::world::{ActionEvent, Actions, Camera, EntityType};
+use crate::world::{ActionEvent, Actions, Camera, EntityType, PartRole};
 
 const TILE_SIZE: f32 = 10.0;
 const SPRITE_SCALE: f32 = 1.4;
+/// World units of one sprite pixel: the exe draws STR layers at this scale too (0x4EB130 = focal * oow / 7, used by the
+/// actor sprites and the STR renders 0x7031C0 / 0x983458).
+pub const WORLD_UNITS_PER_SPRITE_PIXEL: f32 = SPRITE_SCALE / TILE_SIZE;
 const PICKUP_ANIMATION_FACTOR: f32 = 25.0;
 
 #[allow(dead_code)]
@@ -55,7 +62,7 @@ impl AnimationActionType {
                 AnimationActionType::Skill => 12,
                 _ => 0,
             },
-            EntityType::Npc | EntityType::Monster => match self {
+            EntityType::Npc | EntityType::Monster | EntityType::Other => match self {
                 AnimationActionType::Idle => 0,
                 AnimationActionType::Walk => 1,
                 AnimationActionType::Attack1 => 2,
@@ -102,16 +109,34 @@ impl AnimationState {
         self.looping = true;
     }
 
-    pub fn attack(&mut self, entity_type: EntityType, attack_duration: u32, critical: bool, client_tick: ClientTick) {
-        self.action_type = match critical {
-            true => AnimationActionType::Attack3,
-            false => AnimationActionType::Attack1,
+    /// Basic attack: a player plays attack2 (action 10) or attack3 (action 11) by job / weapon (`facing::attack3`,
+    /// 0x83A5AC; a critical does not change it), monsters and NPCs their attack (action 2, 0x82CE0F).
+    pub fn attack(&mut self, entity_type: EntityType, attack_duration: u32, attack3: bool, client_tick: ClientTick) {
+        self.action_type = match entity_type {
+            EntityType::Player | EntityType::Hidden if attack3 => AnimationActionType::Attack3,
+            EntityType::Player | EntityType::Hidden => AnimationActionType::Attack2,
+            _ => AnimationActionType::Attack1,
         };
         self.action_base_offset = self.action_type.action_base_offset(entity_type);
         self.start_time = client_tick;
         self.duration = Some(attack_duration);
         self.factor = None;
         self.looping = false;
+    }
+
+    /// Ready stance (players, action 4): looping until the next state (0x83A3DC; no timeout, 0x74F134).
+    pub fn ready(&mut self, entity_type: EntityType, client_tick: ClientTick) {
+        self.action_type = AnimationActionType::ReadyFight;
+        self.action_base_offset = self.action_type.action_base_offset(entity_type);
+        self.start_time = client_tick;
+        self.duration = None;
+        self.factor = None;
+        self.looping = true;
+    }
+
+    /// 0x83A3B1: attack2 ends in the ready stance (old state 2), attack3 and the rest in the stand.
+    pub fn ends_in_ready(&self) -> bool {
+        self.action_type == AnimationActionType::Attack2
     }
 
     pub fn pickup(&mut self, entity_type: EntityType, client_tick: ClientTick) {
@@ -141,6 +166,35 @@ impl AnimationState {
         self.looping = false;
     }
 
+    /// Sitting pose (players only; w2-r04-combat).
+    pub fn sit(&mut self, entity_type: EntityType, client_tick: ClientTick) {
+        self.action_type = AnimationActionType::Sit;
+        self.action_base_offset = self.action_type.action_base_offset(entity_type);
+        self.start_time = client_tick;
+        self.duration = None;
+        self.factor = None;
+        self.looping = false;
+    }
+
+    /// Casting pose for `duration` ms (players only; w2-r04-combat).
+    pub fn cast(&mut self, entity_type: EntityType, duration: u32, client_tick: ClientTick) {
+        self.action_type = AnimationActionType::Skill;
+        self.action_base_offset = self.action_type.action_base_offset(entity_type);
+        self.start_time = client_tick;
+        self.duration = Some(duration.max(1));
+        self.factor = None;
+        self.looping = false;
+    }
+
+    /// ACT action of the current state (the exe's `[actor+0x34]` is this times 8).
+    pub fn action_base(&self, entity_type: EntityType) -> usize {
+        self.action_type.action_base_offset(entity_type)
+    }
+
+    pub fn is_sitting(&self) -> bool {
+        self.action_type == AnimationActionType::Sit
+    }
+
     pub fn is_attack(&self) -> bool {
         matches!(
             self.action_type,
@@ -152,6 +206,14 @@ impl AnimationState {
         self.action_type == AnimationActionType::Pickup
     }
 
+    pub fn is_casting(&self) -> bool {
+        self.action_type == AnimationActionType::Skill
+    }
+
+    pub fn is_hurt(&self) -> bool {
+        self.action_type == AnimationActionType::Hurt
+    }
+
     pub fn is_walking(&self) -> bool {
         self.action_type == AnimationActionType::Walk
     }
@@ -160,8 +222,33 @@ impl AnimationState {
         self.action_type == AnimationActionType::Die
     }
 
+    /// Granny motion (stand, move, attack, dead, damage) of the action and
+    /// its start. The exe's action to motion table (`0x765038`) is
+    /// unproven; this is the motion named by the action.
+    pub fn granny_motion(&self) -> (usize, ClientTick) {
+        let motion = match self.action_type {
+            AnimationActionType::Walk => 1,
+            AnimationActionType::Attack1 | AnimationActionType::Attack2 | AnimationActionType::Attack3 => 2,
+            AnimationActionType::Die => 3,
+            AnimationActionType::Hurt => 4,
+            _ => 0,
+        };
+        (motion, self.start_time)
+    }
+
     pub fn update(&mut self, client_tick: ClientTick) {
         self.time = client_tick.0.wrapping_sub(self.start_time.0);
+    }
+
+    /// Keeps the animation time where it is on the next `update` (stone/freeze: actor +0x9D/+0x9E stop the frame
+    /// advance at 0x0074E39D).
+    pub fn hold(&mut self, client_tick: ClientTick) {
+        self.start_time = ClientTick(client_tick.0.wrapping_sub(self.time));
+    }
+
+    #[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+    pub fn time(&self) -> u32 {
+        self.time
     }
 }
 
@@ -172,6 +259,36 @@ pub struct AnimationData {
     pub delays: Vec<f32>,
     #[hidden_element]
     pub entity_type: EntityType,
+    /// `Role|file` of every part that was loaded (the file is the candidate
+    /// that exists), for the MCP state.
+    #[hidden_element]
+    #[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+    pub loaded_parts: Vec<String>,
+    /// The player idle animation plays its frames (a companion sprite, the
+    /// falcon, beats its wings while the body keeps its still pose).
+    /// Without this the idle of a player is frame 0.
+    #[hidden_element]
+    pub animated_idle: bool,
+}
+
+/// The companion selected by the same camera-relative action/frame calculation
+/// as rendering.
+#[derive(serde::Serialize)]
+pub struct FalconState {
+    pub action: usize,
+    pub motion: usize,
+    pub sprite_number: usize,
+    pub walking: bool,
+    pub direction: usize,
+    pub elapsed_ms: u32,
+    pub frame_ms: f32,
+    pub body_motion: usize,
+    pub body_motions: usize,
+    pub motions: usize,
+    pub interval_ms: f32,
+    pub body_anchor: [i32; 2],
+    pub sprite_offset: [i32; 2],
+    pub offset: [i32; 2],
 }
 
 impl Cacheable for AnimationData {
@@ -243,19 +360,22 @@ impl AnimationData {
         let delay = self.delays[delay_index];
         let animation = &self.animations[animation_index];
 
-        let factor = animation_state.factor.map(|factor| delay * factor).unwrap_or_else(|| delay * 50.0);
+        let factor = animation_state
+            .factor
+            .map(|factor| delay * factor)
+            .unwrap_or_else(|| delay * ACT_INTERVAL_MS);
 
         let frame_time = animation_state
             .duration
-            .map(|duration| animation_state.time * animation.frames.len() as u32 / duration)
+            .map(|duration| animation_state.time * animation.frames.len() as u32 / duration.max(1))
             .unwrap_or_else(|| (animation_state.time as f32 / factor) as u32);
 
         frame_time as usize > animation.frames.len()
     }
 
-    pub fn get_frame(&self, animation_state: &AnimationState, camera: &dyn Camera, direction: Direction) -> &AnimationFrame {
-        let camera_direction = camera.camera_direction();
-        let direction = (camera_direction + u16::from(direction) as usize) & 7;
+    /// The action and the frame index of the animation at `animation_state`
+    /// facing `direction` (0 to 7, already including the camera direction).
+    fn frame_position(&self, animation_state: &AnimationState, direction: usize) -> (usize, usize) {
         let animation_action_index = animation_state.action_type.action_base_offset(self.entity_type) * 8 + direction;
 
         let delay_index = animation_action_index % self.delays.len();
@@ -264,11 +384,14 @@ impl AnimationData {
         let delay = self.delays[delay_index];
         let animation = &self.animations[animation_index];
 
-        let factor = animation_state.factor.map(|factor| delay * factor).unwrap_or_else(|| delay * 50.0);
+        let factor = animation_state
+            .factor
+            .map(|factor| delay * factor)
+            .unwrap_or_else(|| delay * ACT_INTERVAL_MS);
 
         let frame_time = animation_state
             .duration
-            .map(|duration| animation_state.time * animation.frames.len() as u32 / duration)
+            .map(|duration| animation_state.time * animation.frames.len() as u32 / duration.max(1))
             .unwrap_or_else(|| (animation_state.time as f32 / factor) as u32);
 
         let frame_index = match animation_state.looping {
@@ -277,11 +400,85 @@ impl AnimationData {
         };
 
         // Remove Doridori animation from Player
-        if self.entity_type == EntityType::Player && animation_state.action_type == AnimationActionType::Idle {
-            &animation.frames[0]
-        } else {
-            &animation.frames[frame_index]
-        }
+        let frame_index =
+            match self.entity_type == EntityType::Player && animation_state.action_type == AnimationActionType::Idle && !self.animated_idle
+            {
+                true => 0,
+                false => frame_index,
+            };
+
+        (animation_index, frame_index)
+    }
+
+    /// The frame for an ACT direction that already includes the camera (see `Common::sprite_direction`).
+    pub fn get_frame(&self, animation_state: &AnimationState, direction: usize) -> &AnimationFrame {
+        let (animation_index, frame_index) = self.frame_position(animation_state, direction & 7);
+        &self.animations[animation_index].frames[frame_index]
+    }
+
+    /// Report the ACT motion and placement used by the rendered,
+    /// camera-relative falcon.
+    pub fn falcon_state(&self, animation_state: &AnimationState, direction: usize) -> Option<FalconState> {
+        let part = self.loaded_parts.iter().position(|part| part.starts_with("Falcon|"))?;
+        let pair = self.animation_pair.get(part)?;
+        let direction = direction & 7;
+        let (action_index, frame_index) = self.frame_position(animation_state, direction);
+        let body_motions = self.animations.get(action_index)?.frames.len();
+        let (action, motion) =
+            PartRole::Falcon.companion_action(action_index, frame_index, body_motions, pair.actions.actions.len(), |action| {
+                pair.actions.actions.get(action).map_or(1, |action| action.motions.len())
+            })?;
+        let walking = animation_state.is_walking();
+        let body_motion = if action_index < 8 { 0 } else { frame_index };
+        let anchor = self
+            .animation_pair
+            .first()?
+            .actions
+            .actions
+            .get(action_index)?
+            .motions
+            .get(body_motion)?
+            .attach_points
+            .first()
+            .map(|point| point.position)
+            .unwrap_or_else(Vector2::zero);
+        let sprite_offset = pair
+            .actions
+            .actions
+            .get(action)?
+            .motions
+            .get(motion)?
+            .sprite_clips
+            .first()?
+            .position;
+        // Read the offset retained by the merged frame that rendering consumes;
+        // recomputing anchor + ACT offset here would hide a placement regression.
+        let drawn = self
+            .animations
+            .get(action_index)?
+            .frames
+            .get(frame_index)?
+            .frame_parts
+            .iter()
+            .find(|frame| frame.animation_index == part)?;
+        let offset = drawn.offset;
+        let delay = self.delays[action_index % self.delays.len()];
+        Some(FalconState {
+            action,
+            motion,
+            sprite_number: drawn.sprite_number,
+            walking,
+            direction,
+            elapsed_ms: animation_state.time,
+            frame_ms: delay * animation_state.factor.unwrap_or(ACT_INTERVAL_MS),
+            body_motion: frame_index,
+            body_motions,
+            motions: pair.actions.actions[action].motions.len(),
+            interval_ms: pair.actions.delays[action] * ACT_INTERVAL_MS,
+            body_anchor: [anchor.x, anchor.y],
+            sprite_offset: [sprite_offset.x, sprite_offset.y],
+            offset: [offset.x, offset.y],
+        })
     }
 
     pub fn calculate_world_matrix(
@@ -319,15 +516,18 @@ impl AnimationData {
         entity_id: EntityId,
         entity_position: Point3<f32>,
         animation_state: &AnimationState,
-        direction: Direction,
+        direction: usize,
         fade_alpha: f32,
         scale: f32,
     ) {
-        let frame = self.get_frame(animation_state, camera, direction);
+        let frame = self.get_frame(animation_state, direction);
         let world_matrix = self.calculate_world_matrix(camera, frame, entity_position, scale);
 
         for (index, frame_part) in frame.frame_parts.iter().enumerate() {
             let animation_index = frame_part.animation_index;
+            if animation_index == usize::MAX {
+                continue;
+            }
             let sprite_number = frame_part.sprite_number;
             let texture = &self.animation_pair[animation_index].sprites.textures[sprite_number];
 
@@ -367,12 +567,12 @@ impl AnimationData {
         camera: &dyn Camera,
         entity_position: Point3<f32>,
         animation_state: &AnimationState,
-        direction: Direction,
+        direction: usize,
         color_external: Color,
         color_internal: Color,
         scale: f32,
     ) {
-        let frame = self.get_frame(animation_state, camera, direction);
+        let frame = self.get_frame(animation_state, direction);
         let world_matrix = self.calculate_world_matrix(camera, frame, entity_position, scale);
         instructions.push(DebugRectangleInstruction {
             world: world_matrix,

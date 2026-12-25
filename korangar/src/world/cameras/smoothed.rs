@@ -49,6 +49,11 @@ impl SmoothedValue {
         self.current
     }
 
+    #[cfg(feature = "mcp")]
+    pub fn get_desired(&self) -> f32 {
+        self.desired
+    }
+
     pub fn get_velocity(&self) -> f32 {
         (self.desired - self.current).abs()
     }

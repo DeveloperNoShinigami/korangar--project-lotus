@@ -1,0 +1,10 @@
+# Store search with the Universal Catalog (R14/F-12, w3-r14-cart-vending).
+name = "search_store"
+type_name = "SearchStore"
+window_classes = ["SearchStore", "SearchStoreQuestion"]
+network_event = true      # NetworkEvent::SearchStore(SearchStoreEvent), handler in network.rs
+input_event = true        # InputEvent::SearchStore(SearchStoreInput), handler in input.rs
+mcp_ops = true            # Op::SearchStore(SearchStoreOp), tools in mcp/tools/search_store.rs
+packets = "search_store"  # ragnarok-packets/src/feature_packets/search_store.rs
+# C2S 0x0835 0x0838 0x083B 0x083C; S2C 0x0837 0x083A 0x083D 0x0B64.
+takes_over_noops = []

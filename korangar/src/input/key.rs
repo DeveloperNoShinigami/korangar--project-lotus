@@ -30,6 +30,12 @@ impl Key {
         self.force_both = false;
     }
 
+    /// A press that `update` has not read yet (dev diagnostics only).
+    #[cfg(feature = "mcp")]
+    pub fn press_pending(&self) -> bool {
+        self.force_both || (self.is_down && !self.was_down)
+    }
+
     pub fn down(&self) -> bool {
         self.is_down
     }

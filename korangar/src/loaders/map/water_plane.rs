@@ -6,7 +6,7 @@ use wgpu::{Device, Queue};
 
 use super::{GROUND_TILE_SIZE, create_index_buffer, create_vertex_buffer};
 use crate::graphics::{Texture, WaterVertex};
-use crate::loaders::{ImageType, TextureLoader};
+use crate::loaders::TextureLoader;
 use crate::world::WaterPlane;
 
 pub fn generate_water_plane(
@@ -62,11 +62,7 @@ pub fn generate_water_plane(
 
     let textures: Vec<Arc<Texture>> = (0..32)
         .map(|index| format!("워터\\water{}{:02}.jpg", water_type, index))
-        .map(|path| {
-            texture_loader
-                .get_or_load(&path, ImageType::Color)
-                .expect("Can't load water texture")
-        })
+        .map(|path| texture_loader.get_or_load_world(&path))
         .collect();
 
     Some(WaterPlane::new(

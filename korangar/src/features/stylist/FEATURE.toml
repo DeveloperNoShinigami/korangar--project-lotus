@@ -1,0 +1,10 @@
+﻿# Styling shop and dress room (w4-r23-cash-bank-misc): 0x0A46/0x0AFC/0x0A47/0x0A48/0x0AE8/0x0A02, ui open type 1.
+name = "stylist"
+type_name = "Stylist"
+window_classes = ["Stylist"]
+network_event = true      # NetworkEvent::Stylist(StylistEvent), handler in network.rs
+input_event = true        # InputEvent::Stylist(StylistInput), handler in input.rs
+mcp_ops = true            # Op::Stylist(StylistOp), tool kg_stylist in mcp/tools/stylist.rs
+packets = "stylist"
+takes_over_noops = []
+

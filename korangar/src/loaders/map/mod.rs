@@ -128,7 +128,11 @@ impl MapLoader {
 
         let mut texture_set_builder = TextureSetBuilder::new(texture_loader.clone(), video_loader, resource_file.clone());
 
-        let map_file_name = format!("data\\{}.rsw", &resource_file);
+        // The original client opens the rsw, the gnd and the gat through resnametable.txt (CResMgr::Get), so a map
+        // can show another map's files: pvp_y_1-5 and izlude_a open morocc.rsw and izlude.rsw. The game file loader
+        // applies the table to every resource; the gnd and gat names are the ones written in the opened rsw. The
+        // background music is looked up by the requested map name (mp3nametable.txt has rows for pvp_y_1-5).
+        let map_file_name = format!("data\\{resource_file}.rsw");
         let mut map_data: MapData = parse_generic_data(&map_file_name, &self.game_file_loader)?;
 
         // TODO: NHA Implement sky rendering
@@ -240,33 +244,36 @@ impl MapLoader {
 
         apply_map_offset(&ground_data, &mut map_data.resources);
 
-        let mut model_cache = HashMap::<(String, bool), Arc<Model>>::new();
+        // A model that can't be loaded is reported once by the loader and its objects are left out: the world model
+        // loop skips an object whose model is NULL (kro_c1.exe 0x65DB65, `je 0x65DD01`).
+        let mut model_cache = HashMap::<(String, bool), Option<Arc<Model>>>::new();
         let mut objects = SimpleSlab::with_capacity(map_data.resources.objects.len() as u32);
 
+        // Objects with a box the KD-tree can't hold (a NaN transform: 1@slug, jor_back5, jor_twice) are left out of
+        // the tree by KDTree::from_objects.
         let object_bounding_boxes: Vec<(ObjectKey, AABB)> = map_data
             .resources
             .objects
             .iter()
-            .map(|object_data| {
+            .filter_map(|object_data| {
                 let array: [f32; 3] = object_data.transform.scale.into();
                 let reverse_order = array.into_iter().fold(1.0, |a, b| a * b).is_sign_negative();
 
                 let model = model_cache
                     .entry((object_data.model_name.clone(), reverse_order))
                     .or_insert_with(|| {
-                        Arc::new(
-                            model_loader
-                                .load(
-                                    &mut texture_set_builder,
-                                    &mut model_vertices,
-                                    &mut model_indices,
-                                    object_data.model_name.as_str(),
-                                    reverse_order,
-                                )
-                                .expect("can't find model"),
-                        )
+                        model_loader
+                            .load(
+                                &mut texture_set_builder,
+                                &mut model_vertices,
+                                &mut model_indices,
+                                object_data.model_name.as_str(),
+                                reverse_order,
+                            )
+                            .ok()
+                            .map(Arc::new)
                     })
-                    .clone();
+                    .clone()?;
 
                 let object = Object::new(
                     object_data.name.to_owned(),
@@ -277,7 +284,7 @@ impl MapLoader {
                 let bounding_box = object.calculate_object_aabb();
                 let key = objects.insert(object).expect("objects slab is full");
 
-                (key, bounding_box)
+                Some((key, bounding_box))
             })
             .collect();
         let object_kdtree = KDTree::from_objects(&object_bounding_boxes);
@@ -321,8 +328,9 @@ impl MapLoader {
             map_data.resources.sound_sources,
             #[cfg(feature = "debug")]
             map_data.resources.effect_sources,
-            tile_picker_vertex_buffer.unwrap(),
-            tile_picker_index_buffer.unwrap(),
+            // None for a map without a walkable cell (crafted mod data): nothing to pick, the picker pass draws nothing.
+            tile_picker_vertex_buffer,
+            tile_picker_index_buffer,
             #[cfg(feature = "debug")]
             tile_vertex_buffer,
             #[cfg(feature = "debug")]
@@ -333,6 +341,7 @@ impl MapLoader {
             light_sources_kdtree,
             background_music_track_name,
             videos,
+            two_pass_alpha(map_data.two_pass_alpha),
             #[cfg(feature = "debug")]
             map_data_clone,
         ));
@@ -392,11 +401,18 @@ fn apply_map_offset(ground_data: &GroundData, resources: &mut MapResources) {
         .for_each(|effect_source| effect_source.offset(offset));
 }
 
+/// Reads an rsw, gnd or gat file; a file that can't be loaded is reported (CResMgr::Get kro_c1.exe 0x500D00, 0x5008E0).
 fn parse_generic_data<Data: FromBytes>(resource_file: &str, game_file_loader: &GameFileLoader) -> Result<Data, LoadError> {
-    let bytes = game_file_loader.get(resource_file).map_err(LoadError::File)?;
+    let bytes = game_file_loader.get(resource_file).map_err(|error| {
+        game_file_loader.report_load_failure(resource_file);
+        LoadError::File(error)
+    })?;
     let mut byte_reader: ByteReader = ByteReader::with_default_metadata::<MapFormatMetadata>(&bytes);
 
-    let data = Data::from_bytes(&mut byte_reader).map_err(LoadError::Conversion)?;
+    let data = Data::from_bytes(&mut byte_reader).map_err(|error| {
+        game_file_loader.report_load_failure(resource_file);
+        LoadError::Conversion(error)
+    })?;
 
     #[cfg(feature = "debug")]
     assert_byte_reader_empty(byte_reader, resource_file);
@@ -422,4 +438,40 @@ fn create_index_buffer(device: &Device, queue: &Queue, resource: &str, label: &s
         BufferUsages::COPY_DST | BufferUsages::INDEX,
         indices,
     )
+}
+
+/// The alpha list flush 0x4E9B80 takes its two passes (0x4EA5CF with depth
+/// write, 0x4EA613 without) only when renderer+0x80 is 1 (0x4EA558), which
+/// 0x65D876 sets on every map load from the RSW byte. RSW below 2.2 have no
+/// byte (0xA096E0) and draw the list once without depth write (0x4EA770).
+fn two_pass_alpha(rsw_byte: Option<u8>) -> bool {
+    rsw_byte == Some(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use ragnarok_bytes::{ByteReader, FromBytes};
+    use ragnarok_formats::map::MapData;
+    use ragnarok_formats::version::MapFormatMetadata;
+
+    /// An RSW header of the version (with the build of 2.5+ and the byte of
+    /// 2.2+) followed by zeros: empty names, no resources.
+    fn rsw(major: u8, minor: u8, byte: Option<u8>) -> MapData {
+        let mut bytes = b"GRSW".to_vec();
+        bytes.extend([major, minor]);
+        if (major, minor) >= (2, 5) {
+            bytes.extend([0; 4]);
+        }
+        bytes.extend(byte);
+        bytes.resize(bytes.len() + 70_000, 0);
+        MapData::from_bytes(&mut ByteReader::with_default_metadata::<MapFormatMetadata>(&bytes)).expect("RSW")
+    }
+
+    #[test]
+    fn two_pass_alpha_only_on_rsw_byte_1() {
+        assert!(!super::two_pass_alpha(rsw(2, 1, None).two_pass_alpha), "RSW 2.1");
+        assert!(!super::two_pass_alpha(rsw(2, 2, Some(0)).two_pass_alpha), "RSW 2.2, byte 0");
+        assert!(super::two_pass_alpha(rsw(2, 2, Some(1)).two_pass_alpha), "RSW 2.2, byte 1");
+        assert!(super::two_pass_alpha(rsw(2, 6, Some(1)).two_pass_alpha), "RSW 2.6, byte 1");
+    }
 }

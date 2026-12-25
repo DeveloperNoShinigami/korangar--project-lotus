@@ -1,0 +1,10 @@
+# Enhanced particle layer (w3-e3-7-enhanced-particles): modern particles drawn WITH the official skill effects, never instead of them.
+# Table data\korangar\enhanced_effects.ron (moddable, embedded fallback). Switch: Graphics Settings > "Enhanced effects" (on by
+# default; off = the classic images only). Hooks: old effect host launch, cast effect start, actor option bits.
+name = "enhanced_effects"
+type_name = "EnhancedEffects"
+window_classes = []
+network_event = false
+input_event = false
+mcp_ops = false
+takes_over_noops = []

@@ -1,0 +1,10 @@
+# Skill sounds (w3-f8-skill-sounds): the wavs that kro_c1.exe plays for a skill use and the per-effect CEffect sounds. The table is
+# data\korangar\exe\skill_sounds.ron (exact exe values with addresses), the facts are in work/phase2/exe-facts/skill-sounds.md.
+# It listens to the combat events (CombatEvent::SkillUse / SkillDamage / GroundSkill) and has no packets of its own.
+name = "skill_sounds"
+type_name = "SkillSounds"
+window_classes = []
+network_event = false
+input_event = false
+mcp_ops = false
+takes_over_noops = []

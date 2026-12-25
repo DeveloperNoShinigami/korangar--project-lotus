@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use cgmath::{Point3, Vector3};
 use korangar_interface::element::StateElement;
-use ragnarok_packets::{ClientTick, Direction, EntityId, ItemId, TilePosition};
+use ragnarok_packets::{ClientTick, EntityId, ItemId, TilePosition};
 use rust_state::RustState;
 
 use crate::FadeDirection;
@@ -92,7 +92,8 @@ impl GroundItem {
                 self.entity_id,
                 self.world_position,
                 &self.animation_state,
-                Direction::South,
+                // Direction 0 (the item sprite faces south) seen from the camera.
+                camera.camera_direction(),
                 self.fade_state.calculate_alpha(client_tick),
                 1.0,
             );

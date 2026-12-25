@@ -8,3 +8,8 @@ bitflags = { workspace = true }
 bytemuck = { workspace = true, features = ["derive"] }
 libc = { workspace = true }
 rav1d = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+image = { workspace = true, features = ["png"] }
+ron = { workspace = true }

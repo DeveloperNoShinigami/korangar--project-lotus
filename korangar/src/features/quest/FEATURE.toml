@@ -1,0 +1,10 @@
+# Quest list (R17, w3-r17-quest).
+name = "quest"
+type_name = "Quest"
+window_classes = ["Quest", "QuestDetail", "QuestDisplay", "QuestNotify", "Tipbox"]
+network_event = true      # NetworkEvent::Quest(QuestEvent), handler in network.rs
+input_event = true        # InputEvent::Quest(QuestInput), handler in input.rs
+mcp_ops = true            # Op::Quest(QuestOp), tools in mcp/tools/quest.rs
+packets = "quest"         # ragnarok-packets/src/feature_packets/quest.rs
+# C2S 0x02B6; S2C 0x09F8 0x09F9 0x09FA 0x08FE 0x02B4 0x02B7 (0x02B2 parsed and ignored like the exe).
+takes_over_noops = ["HuntingQuestNotificationPacket", "HuntingQuestUpdateObjectivePacket", "QuestListPacket", "QuestNotificationPacket1", "QuestRemovedPacket"]

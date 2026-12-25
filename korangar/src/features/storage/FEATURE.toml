@@ -1,0 +1,10 @@
+# Kafra storage (R13/F-06, w3-r13-storage).
+name = "storage"
+type_name = "Storage"
+window_classes = ["Storage", "StorageQuantity", "StorageFilterItem", "StorageFilterCash", "StorageFilterArmor", "StorageFilterWeapon", "StorageFilterCostume", "StorageFilterAmmo", "StorageFilterCard", "StorageFilterEtc", "StorageLog"]
+network_event = true      # NetworkEvent::Storage(StorageEvent), handler in network.rs
+input_event = true        # InputEvent::Storage(StorageInput), handler in input.rs
+mcp_ops = true            # Op::Storage(StorageOp), tools in mcp/tools/storage.rs
+packets = "storage"       # ragnarok-packets/src/feature_packets/storage.rs
+# C2S 0x0364 0x0365 0x0193 (0x023B defined, never sent); S2C 0x00F2 0x00F6 0x00F8 0x0B44 0x09DA, 0x023A 0x023C no-ops.
+takes_over_noops = []

@@ -43,7 +43,7 @@ impl Table for MapSkyData {
         let map_sky_data_table = match game_file_loader.get("data\\luafiles514\\lua files\\mapskydata\\mapskydata.lub") {
             Ok(data) => {
                 let state = Lua::new();
-                state.load(&data).exec()?;
+                state.load(&super::lua_source(data)).exec()?;
 
                 let globals = state.globals();
                 let mut result = HashMap::new();

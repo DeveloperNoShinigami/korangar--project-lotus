@@ -1892,6 +1892,7 @@ name = "korangar"
 version = "0.1.1"
 dependencies = [
  "arrayvec",
+ "base64",
  "blake3",
  "block_compression",
  "bumpalo",
@@ -1930,12 +1931,14 @@ dependencies = [
  "ron",
  "rust-state",
  "serde",
+ "serde_json",
  "sevenz-rust2",
  "smallvec",
  "spin_sleep",
  "sys-locale",
  "walkdir",
  "wgpu",
+ "windows-sys 0.61.2",
  "winit",
 ]
 
@@ -2035,8 +2038,11 @@ version = "0.1.0"
 dependencies = [
  "bitflags 2.11.1",
  "bytemuck",
+ "image",
  "libc",
  "rav1d",
+ "ron",
+ "serde",
 ]
 
 [[package]]
@@ -3210,6 +3216,7 @@ version = "0.1.0"
 dependencies = [
  "bitflags 2.11.1",
  "cgmath",
+ "flate2",
  "korangar-interface",
  "ragnarok-bytes",
  "rust-state",

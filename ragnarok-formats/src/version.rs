@@ -143,10 +143,13 @@ impl Display for InternalVersion {
 pub struct BuildVersion(pub u32);
 
 impl BuildVersion {
-    /// Returns true if the version is equals or above the version specified by
-    /// the function parameters.
+    /// Returns true if this build number is equals or above `build`.
+    ///
+    /// The exe (CWorld::LoadRsw 0xA09E29) reads the extra per-object byte of an
+    /// RSW 2.6 when `file build >= 0xBA`; this used to be compared the other way
+    /// around, which desynced every object list of builds other than 186.
     pub fn equals_or_above(&self, build: u32) -> bool {
-        build >= self.0
+        self.0 >= build
     }
 }
 
@@ -370,14 +373,15 @@ mod comparison {
     fn build_version_equals_or_above() {
         let build_version = BuildVersion(186);
 
-        // Version is equal.
+        // Build is equal.
         assert!(build_version.equals_or_above(186));
 
-        // Version is above.
-        assert!(build_version.equals_or_above(200));
+        // Build is above the threshold.
+        assert!(build_version.equals_or_above(185));
+        assert!(build_version.equals_or_above(100));
 
-        // Version is below.
-        assert!(!build_version.equals_or_above(185));
-        assert!(!build_version.equals_or_above(100));
+        // Build is below the threshold.
+        assert!(!build_version.equals_or_above(187));
+        assert!(!build_version.equals_or_above(200));
     }
 }

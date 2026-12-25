@@ -1,0 +1,11 @@
+# Minimap (R25, w3-r25-minimap): small minimap, big minimap with memo points, world map, navigation, map-name banner,
+# warp list (Warp Portal memo) and the 0x0144 / 0x09C1 / 0x0293 markers.
+name = "minimap"
+type_name = "Minimap"
+window_classes = ["MinimapZoom", "MinimapBig", "MinimapMemo", "MinimapMemoDelete", "ChooseWarp", "WorldMap", "Navigation", "NavigationCancel", "NavigationHelp", "NavigationIcon", "NavigationRoute"]
+network_event = true      # NetworkEvent::Minimap(MinimapEvent), handler in network.rs
+input_event = true        # InputEvent::Minimap(MinimapInput), handler in input.rs
+mcp_ops = true            # Op::Minimap(MinimapOp), tools kg_minimap / kg_navigate / kg_memo in mcp/tools/minimap.rs
+packets = "minimap"
+claims = ["0x011B","0x011D","0x011E","0x0144","0x0293","0x08E2","0x09C1","0x0ABE"]
+takes_over_noops = ["MarkMinimapPositionPacket","NavigateToMonsterPacket"]

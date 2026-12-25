@@ -1,0 +1,108 @@
+// kro_c1.exe tables baked into the minimap, navigation and world map windows (package w3-r25-minimap). Korangar reads
+// this file as data\korangar\exe\minimap.ron through the game file loader, so a loose file or an archive layer with the
+// same path replaces it. The values are the original ones; the address of each entry is next to it. Image paths are
+// relative to data\texture, as the exe passes them to its texture loader.
+(
+    // CTownInfoMgr icons by TYPE (0x925670): filled once under the static guard [0x115C5D8] into the std::string array
+    // 0x115C4E8. The minimap (0x76D4AF) and the big minimap stop at the first entry of type 8 or more.
+    town_icons: [
+        "유저인터페이스\\Information\\Store.bmp", // 0 (0xD4A5E8, pushed at 0x925934)
+        "유저인터페이스\\Information\\Weaponshop.bmp", // 1 (0xD4A610, 0x925978)
+        "유저인터페이스\\Information\\ArmorShops.bmp", // 2 (0xD4A63C, 0x9259BC)
+        "유저인터페이스\\Information\\Smithy.bmp", // 3 (0xD4A668, 0x925A00)
+        "유저인터페이스\\Information\\Guide.bmp", // 4 (0xD4A690, 0x925A44)
+        "유저인터페이스\\Information\\Inn.bmp", // 5 (0xD4A6B8, 0x925A88)
+        "유저인터페이스\\Information\\kafra.bmp", // 6 (0xD4A6DC, 0x925ACC)
+        "유저인터페이스\\Information\\style.bmp", // 7 (0xD4A704, 0x925B0B)
+        "유저인터페이스\\Information\\warp.bmp", // 8 (0xD4A72C, 0x925B54)
+        "유저인터페이스\\minimap\\Quest.bmp", // 9 (0xD4A750, 0x925B98)
+    ],
+
+    // Party dot colour of member index (member +0x44) as 0xAARRGGBB: 0x855840, called from the minimap at 0x84E1B9
+    // (`cmp eax, 0xF; ja 0x8558DD`, jump table 0x8558E8). Indices past the table give party_color_default.
+    party_colors: [
+        0xFF0A3278, // 0 (0x855856)
+        0xFF007878, // 1 (0x85585F)
+        0xFF000000, // 2 (0x855868)
+        0xFF780000, // 3 (0x8558D4)
+        0xFF007800, // 4 (0x855871)
+        0xFF787800, // 5 (0x85587A)
+        0xFF780078, // 6 (0x855883)
+        0xFF783200, // 7 (0x85588C)
+        0xFF787878, // 8 (0x855895)
+        0xFF000078, // 9 (0x85589E)
+        0xFF003232, // 10 (0x8558A7)
+        0xFF320000, // 11 (0x8558B0)
+        0xFF003200, // 12 (0x8558B9)
+        0xFF323200, // 13 (0x8558C2)
+        0xFF320032, // 14 (0x8558CB)
+        0xFF780000, // 15 (0x8558D4)
+    ],
+    party_color_default: 0xFF323232, // 0x8558DD
+
+    // The lines of the navigation help window 0xE5 (OnCreate 0x5C45C0, SendMsg 0x1D each): Msi(id) is the msgstringtable
+    // line (0x477530), Text the literal (" " is 0xD139E4). The address is the push of the line.
+    navi_help_lines: [
+        Msi(2241), // 0x5C4680
+        Text(" "), // 0x5C46AC
+        Msi(2242), // 0x5C46C9
+        Msi(2243), // 0x5C46F5
+        Msi(2244), // 0x5C4721
+        Text(" "), // 0x5C474D
+        Msi(2245), // 0x5C476A
+        Msi(2246), // 0x5C4796
+        Msi(2247), // 0x5C47C2
+        Text(" "), // 0x5C47EE
+        Msi(2248), // 0x5C480B
+        Text(" "), // 0x5C4837
+        Msi(2249), // 0x5C4854
+        Text(" "), // 0x5C4880
+        Msi(2250), // 0x5C489D
+        Text(" "), // 0x5C48C9
+        Msi(2251), // 0x5C48E6
+        Text(" "), // 0x5C4912
+        Msi(2252), // 0x5C492F
+        Text(" "), // 0x5C495B
+        Msi(2253), // 0x5C4978
+        Msi(2254), // 0x5C49A4
+        Text(" "), // 0x5C49D0
+        Msi(2255), // 0x5C49ED
+        Msi(2256), // 0x5C4A19
+        Text(" "), // 0x5C4A45
+        Msi(3216), // 0x5C4A62
+        Text(" "), // 0x5C4A8E
+        Msi(3217), // 0x5C4AAB
+        Msi(3218), // 0x5C4AD7
+    ],
+
+    // The row icon of a navigation list by the row's data (list OnDraw 0x50E550, tag compares 0x50E66F..0x50E6C0).
+    navi_list_icons: [
+        (1, "유저인터페이스\\navigation_interface3\\icon_list_map.bmp"), // 0xD14F04
+        (2, "유저인터페이스\\navigation_interface3\\icon_list_npc.bmp"), // 0xD14F3C
+        (3, "유저인터페이스\\navigation_interface3\\icon_list_mob.bmp"), // 0xD14F74
+        (100, "유저인터페이스\\navigation_interface3\\icon_list_Start.bmp"), // 0xD14FAC
+        (200, "유저인터페이스\\navigation_interface3\\icon_list_Riute.bmp"), // 0xD14FE8
+        (300, "유저인터페이스\\navigation_interface3\\icon_list_Target.bmp"), // 0xD15024
+    ],
+
+    // The world map search marks by icon (0x515660 builds them from the prefix 0xD15C34 "유저인터페이스\worldview_interface\
+    // wv_Sreach", pushed at 0x515723, plus a suffix; the icon of a mark is 0x518990).
+    world_mark_images: [
+        "유저인터페이스\\worldview_interface\\wv_SreachMap.bmp", // 0 (suffix 0xD15C70, 0x515964)
+        "유저인터페이스\\worldview_interface\\wv_SreachMob1.bmp", // 1 (0xD15C78, 0x515A00)
+        "유저인터페이스\\worldview_interface\\wv_SreachMob2.bmp", // 2 (0xD15C84, 0x515A9A)
+        "유저인터페이스\\worldview_interface\\wv_SreachMob3.bmp", // 3 (0xD15C90, 0x515B34)
+        "유저인터페이스\\worldview_interface\\wv_SreachMob4.bmp", // 4 (0xD15C9C, 0x515BCE)
+        "유저인터페이스\\worldview_interface\\wv_SreachMob5.bmp", // 5 (0xD15CA8, 0x515C68)
+        "유저인터페이스\\worldview_interface\\wv_SreachNoImage.bmp", // 6 (0xD15C64, 0x515879: every entry before the fill)
+        "유저인터페이스\\worldview_interface\\wv_SreachNoImage.bmp", // 7 (0xD15C64)
+        "유저인터페이스\\worldview_interface\\wv_SreachNoImage.bmp", // 8 (0xD15C64)
+        "유저인터페이스\\worldview_interface\\wv_SreachNoImage.bmp", // 9 (0xD15C64)
+        "유저인터페이스\\worldview_interface\\wv_SreachNpc.bmp", // 10 (0xD15CB4, 0x515D02)
+        "유저인터페이스\\worldview_interface\\wv_SreachNpc_Mob1.bmp", // 11 (0xD15CBC, 0x515D9C)
+        "유저인터페이스\\worldview_interface\\wv_SreachNpc_Mob2.bmp", // 12 (0xD15CCC, 0x515E36)
+        "유저인터페이스\\worldview_interface\\wv_SreachNpc_Mob3.bmp", // 13 (0xD15CDC, 0x515ED0)
+        "유저인터페이스\\worldview_interface\\wv_SreachNpc_Mob4.bmp", // 14 (0xD15CEC, 0x515F6A)
+        "유저인터페이스\\worldview_interface\\wv_SreachNpc_Mob5.bmp", // 15 (0xD15CFC, 0x516004)
+    ],
+)

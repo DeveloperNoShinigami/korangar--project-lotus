@@ -53,8 +53,34 @@ pub(crate) struct InstanceData {
     // or else we get alignment problems.
     color0: [f32; 2],
     color1: [f32; 2],
+    // Clip space depth of the corners (top left, bottom left | top right, bottom right).
+    depth0: [f32; 2],
+    depth1: [f32; 2],
     texture_index: i32,
-    padding: u32,
+    depth_test: u32,
+}
+
+impl InstanceData {
+    fn new(instruction: &EffectInstruction, texture_index: i32) -> Self {
+        let color = instruction.color.components_linear();
+        let depth = instruction.depth.unwrap_or_default();
+        Self {
+            top_left: instruction.top_left.into(),
+            bottom_left: instruction.bottom_left.into(),
+            top_right: instruction.top_right.into(),
+            bottom_right: instruction.bottom_right.into(),
+            texture_top_left: instruction.texture_top_left.into(),
+            texture_bottom_left: instruction.texture_bottom_left.into(),
+            texture_top_right: instruction.texture_top_right.into(),
+            texture_bottom_right: instruction.texture_bottom_right.into(),
+            color0: [color[0], color[1]],
+            color1: [color[2], color[3]],
+            depth0: [depth[0], depth[1]],
+            depth1: [depth[2], depth[3]],
+            texture_index,
+            depth_test: u32::from(instruction.depth.is_some()),
+        }
+    }
 }
 
 pub(crate) struct PostProcessingEffectDrawer {
@@ -71,6 +97,8 @@ pub(crate) struct PostProcessingEffectDrawer {
     bump: Bump,
     lookup: HashMap<u64, i32>,
     batches: Vec<EffectBatch>,
+    /// The forward depth texture of the current frame (it is recreated on resize), for the depth tested quads.
+    depth_view: TextureView,
 }
 
 impl Drawer<{ BindGroupCount::One }, { ColorAttachmentCount::One }, { DepthAttachmentCount::None }> for PostProcessingEffectDrawer {
@@ -87,11 +115,26 @@ impl Drawer<{ BindGroupCount::One }, { ColorAttachmentCount::One }, { DepthAttac
     ) -> Self {
         let color_attachment_format = render_pass_context.color_attachment_formats()[0];
 
-        let shader_module = if capabilities.bindless_support() == BindlessSupport::Full {
-            shader_compiler.create_shader_module("postprocessing", "effect_bindless")
-        } else {
-            shader_compiler.create_shader_module("postprocessing", "effect")
+        // The depth tested quads read the forward depth texture, which is multisampled with MSAA on.
+        let msaa = global_context.msaa.multisampling_activated();
+        let shader_module = match (capabilities.bindless_support() == BindlessSupport::Full, msaa) {
+            (true, false) => shader_compiler.create_shader_module("postprocessing", "effect_bindless"),
+            (true, true) => shader_compiler.create_shader_module("postprocessing", "effect_bindless_msaa"),
+            (false, false) => shader_compiler.create_shader_module("postprocessing", "effect"),
+            (false, true) => shader_compiler.create_shader_module("postprocessing", "effect_msaa"),
         };
+        let depth_entry = BindGroupLayoutEntry {
+            // Binding 1, before the bindless texture array: placed after it, DX12 read an empty descriptor (every depth Load gave 0).
+            binding: 1,
+            visibility: ShaderStages::FRAGMENT,
+            ty: BindingType::Texture {
+                sample_type: TextureSampleType::Depth,
+                view_dimension: TextureViewDimension::D2,
+                multisampled: msaa,
+            },
+            count: None,
+        };
+        let depth_view = global_context.forward_depth_texture.get_texture_view().clone();
 
         let instance_data_buffer = Buffer::with_capacity(
             device,
@@ -115,7 +158,7 @@ impl Drawer<{ BindGroupCount::One }, { ColorAttachmentCount::One }, { DepthAttac
                         count: None,
                     },
                     BindGroupLayoutEntry {
-                        binding: 1,
+                        binding: 2,
                         visibility: ShaderStages::FRAGMENT,
                         ty: BindingType::Texture {
                             sample_type: TextureSampleType::Float { filterable: true },
@@ -124,30 +167,38 @@ impl Drawer<{ BindGroupCount::One }, { ColorAttachmentCount::One }, { DepthAttac
                         },
                         count: NonZeroU32::new(capabilities.get_max_texture_binding_array_count()),
                     },
+                    depth_entry,
                 ],
             })
         } else {
             device.create_bind_group_layout(&BindGroupLayoutDescriptor {
                 label: Some(DRAWER_NAME),
-                entries: &[BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: ShaderStages::VERTEX_FRAGMENT,
-                    ty: BindingType::Buffer {
-                        ty: BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: NonZeroU64::new(size_of::<InstanceData>() as _),
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::VERTEX_FRAGMENT,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: NonZeroU64::new(size_of::<InstanceData>() as _),
+                        },
+                        count: None,
                     },
-                    count: None,
-                }],
+                    depth_entry,
+                ],
             })
         };
 
         let bind_group = if capabilities.bindless_support() == BindlessSupport::Full {
-            Self::create_bind_group_bindless(device, &bind_group_layout, &instance_data_buffer, &[global_context
-                .solid_pixel_texture
-                .get_texture_view()])
+            Self::create_bind_group_bindless(
+                device,
+                &bind_group_layout,
+                &instance_data_buffer,
+                &[global_context.solid_pixel_texture.get_texture_view()],
+                &depth_view,
+            )
         } else {
-            Self::create_bind_group(device, &bind_group_layout, &instance_data_buffer)
+            Self::create_bind_group(device, &bind_group_layout, &instance_data_buffer, &depth_view)
         };
 
         let pass_bind_group_layouts = Self::Context::bind_group_layout(device);
@@ -195,6 +246,7 @@ impl Drawer<{ BindGroupCount::One }, { ColorAttachmentCount::One }, { DepthAttac
             bump: Bump::default(),
             lookup: HashMap::default(),
             batches: Vec::default(),
+            depth_view,
         }
     }
 
@@ -285,21 +337,7 @@ impl Prepare for PostProcessingEffectDrawer {
                     texture_views.push(instruction.texture.get_texture_view());
                 }
 
-                let color = instruction.color.components_linear();
-                self.instance_data.push(InstanceData {
-                    top_left: instruction.top_left.into(),
-                    bottom_left: instruction.bottom_left.into(),
-                    top_right: instruction.top_right.into(),
-                    bottom_right: instruction.bottom_right.into(),
-                    texture_top_left: instruction.texture_top_left.into(),
-                    texture_bottom_left: instruction.texture_bottom_left.into(),
-                    texture_top_right: instruction.texture_top_right.into(),
-                    texture_bottom_right: instruction.texture_bottom_right.into(),
-                    color0: [color[0], color[1]],
-                    color1: [color[2], color[3]],
-                    texture_index,
-                    padding: 0,
-                });
+                self.instance_data.push(InstanceData::new(instruction, texture_index));
             }
 
             Self::push_effect_batch(
@@ -319,7 +357,13 @@ impl Prepare for PostProcessingEffectDrawer {
             }
 
             self.instance_data_buffer.reserve(device, self.instance_data.len());
-            self.bind_group = Self::create_bind_group_bindless(device, &self.bind_group_layout, &self.instance_data_buffer, &texture_views)
+            self.bind_group = Self::create_bind_group_bindless(
+                device,
+                &self.bind_group_layout,
+                &self.instance_data_buffer,
+                &texture_views,
+                &self.depth_view,
+            )
         } else {
             for (index, instruction) in instructions.effects.iter().enumerate() {
                 let effect_blend_state = (instruction.source_blend_factor, instruction.destination_blend_factor);
@@ -341,21 +385,7 @@ impl Prepare for PostProcessingEffectDrawer {
                     offset = index;
                 }
 
-                let color = instruction.color.components_linear();
-                self.instance_data.push(InstanceData {
-                    top_left: instruction.top_left.into(),
-                    bottom_left: instruction.bottom_left.into(),
-                    top_right: instruction.top_right.into(),
-                    bottom_right: instruction.bottom_right.into(),
-                    texture_top_left: instruction.texture_top_left.into(),
-                    texture_bottom_left: instruction.texture_bottom_left.into(),
-                    texture_top_right: instruction.texture_top_right.into(),
-                    texture_bottom_right: instruction.texture_bottom_right.into(),
-                    color0: [color[0], color[1]],
-                    color1: [color[2], color[3]],
-                    texture_index: 0,
-                    padding: 0,
-                });
+                self.instance_data.push(InstanceData::new(instruction, 0));
             }
 
             Self::push_effect_batch(
@@ -371,7 +401,7 @@ impl Prepare for PostProcessingEffectDrawer {
             );
 
             self.instance_data_buffer.reserve(device, self.instance_data.len());
-            self.bind_group = Self::create_bind_group(device, &self.bind_group_layout, &self.instance_data_buffer)
+            self.bind_group = Self::create_bind_group(device, &self.bind_group_layout, &self.instance_data_buffer, &self.depth_view)
         }
     }
 
@@ -382,11 +412,17 @@ impl Prepare for PostProcessingEffectDrawer {
 }
 
 impl PostProcessingEffectDrawer {
+    /// The forward depth texture of this frame; call before `prepare`.
+    pub(crate) fn set_depth_texture(&mut self, depth_view: &TextureView) {
+        self.depth_view = depth_view.clone();
+    }
+
     fn create_bind_group_bindless(
         device: &Device,
         bind_group_layout: &BindGroupLayout,
         instance_data_buffer: &Buffer<InstanceData>,
         texture_views: &[&TextureView],
+        depth_view: &TextureView,
     ) -> BindGroup {
         device.create_bind_group(&BindGroupDescriptor {
             label: Some(DRAWER_NAME),
@@ -398,20 +434,35 @@ impl PostProcessingEffectDrawer {
                 },
                 BindGroupEntry {
                     binding: 1,
+                    resource: BindingResource::TextureView(depth_view),
+                },
+                BindGroupEntry {
+                    binding: 2,
                     resource: BindingResource::TextureViewArray(texture_views),
                 },
             ],
         })
     }
 
-    fn create_bind_group(device: &Device, bind_group_layout: &BindGroupLayout, instance_data_buffer: &Buffer<InstanceData>) -> BindGroup {
+    fn create_bind_group(
+        device: &Device,
+        bind_group_layout: &BindGroupLayout,
+        instance_data_buffer: &Buffer<InstanceData>,
+        depth_view: &TextureView,
+    ) -> BindGroup {
         device.create_bind_group(&BindGroupDescriptor {
             label: Some(DRAWER_NAME),
             layout: bind_group_layout,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: instance_data_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: instance_data_buffer.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(depth_view),
+                },
+            ],
         })
     }
 
@@ -440,13 +491,13 @@ impl PostProcessingEffectDrawer {
                     format: color_attachment_format,
                     blend: Some(BlendState {
                         color: BlendComponent {
-                            src_factor: source_blend_factor,
-                            dst_factor: destination_blend_factor,
+                            src_factor: opaque_target_factor(source_blend_factor),
+                            dst_factor: opaque_target_factor(destination_blend_factor),
                             operation: BlendOperation::Add,
                         },
                         alpha: BlendComponent {
-                            src_factor: source_blend_factor,
-                            dst_factor: destination_blend_factor,
+                            src_factor: opaque_target_factor(source_blend_factor),
+                            dst_factor: opaque_target_factor(destination_blend_factor),
                             operation: BlendOperation::Add,
                         },
                     }),
@@ -490,5 +541,30 @@ impl PostProcessingEffectDrawer {
             count,
             blend_state,
         });
+    }
+}
+
+/// The original client draws effects into an opaque back buffer whose alpha is always 1, so the destination-alpha
+/// factors (D3DBLEND_DESTALPHA / INVDESTALPHA, STR factor 7 / 8) are One / Zero there (kro_c1.exe renders factor 7 as
+/// ONE on its alpha-less display path, see the w1-t3-str handoff). Our target keeps the alpha of the weighted-blended
+/// transparency resolve, which is below 1 over water, and a destination-alpha factor would darken the water behind an
+/// effect (upstream korangar issue #348).
+fn opaque_target_factor(factor: BlendFactor) -> BlendFactor {
+    match factor {
+        BlendFactor::DstAlpha => BlendFactor::One,
+        BlendFactor::OneMinusDstAlpha => BlendFactor::Zero,
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod opaque_target_tests {
+    use super::*;
+
+    #[test]
+    fn destination_alpha_factors_see_an_opaque_target() {
+        assert_eq!(opaque_target_factor(BlendFactor::DstAlpha), BlendFactor::One);
+        assert_eq!(opaque_target_factor(BlendFactor::OneMinusDstAlpha), BlendFactor::Zero);
+        assert_eq!(opaque_target_factor(BlendFactor::SrcAlpha), BlendFactor::SrcAlpha);
     }
 }

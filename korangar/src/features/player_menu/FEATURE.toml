@@ -1,0 +1,11 @@
+# Player right-click menu + viewed equipment (E-08 / G3, w3-u2-player-menu; brief name w3-r29-player-menu).
+name = "player_menu"
+type_name = "PlayerMenu"
+window_classes = ["ViewEquipment", "PlayerMenuAlign", "ProhibitList"]
+network_event = true      # NetworkEvent::PlayerMenu(PlayerMenuEvent), handler in network.rs
+input_event = true        # InputEvent::PlayerMenu(PlayerMenuInput), handler in input.rs
+mcp_ops = true            # Op::PlayerMenu(PlayerMenuOp), tools in mcp/tools/player_menu.rs
+packets = "player_menu"   # ragnarok-packets/src/feature_packets/player_menu.rs
+# C2S 0x02D6 (this package), 0x00CC 0x07F5 0x0149 0x01F9 (w4-r27 senders), 0x0AF9 (unowned, never sent live); S2C 0x0B37.
+claims = ["0x02D6", "0x0B37"]
+takes_over_noops = []

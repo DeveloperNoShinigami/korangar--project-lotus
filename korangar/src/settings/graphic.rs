@@ -25,6 +25,13 @@ pub struct GraphicsSettings {
     pub shadow_detail: ShadowDetail,
     pub sdsm: bool,
     pub high_quality_interface: bool,
+    /// Modern particles drawn with the official skill images (features/enhanced_effects); off = the classic images only.
+    #[serde(default = "default_enhanced_effects")]
+    pub enhanced_effects: bool,
+}
+
+fn default_enhanced_effects() -> bool {
+    true
 }
 
 impl Default for GraphicsSettings {
@@ -43,6 +50,7 @@ impl Default for GraphicsSettings {
             shadow_detail: ShadowDetail::Medium,
             sdsm: true,
             high_quality_interface: true,
+            enhanced_effects: true,
         }
     }
 }
@@ -161,5 +169,23 @@ impl GraphicsSettingsCapabilities {
     pub fn update(&mut self, supported_msaa: Vec<Msaa>, present_mode_info: PresentModeInfo) {
         self.supported_msaa = supported_msaa;
         self.vsync_setting_disabled = !present_mode_info.supports_mailbox && !present_mode_info.supports_immediate;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enhanced_effects_default_on_and_a_saved_choice_is_kept() {
+        assert!(GraphicsSettings::default().enhanced_effects, "new installs: on");
+        let saved = ron::ser::to_string_pretty(&GraphicsSettings::default(), PrettyConfig::default()).unwrap();
+        // a settings file written before the key existed has no `enhanced_effects` line: on
+        let without: String = saved.lines().filter(|line| !line.contains("enhanced_effects")).collect::<Vec<_>>().join("
+");
+        assert!(ron::from_str::<GraphicsSettings>(&without).unwrap().enhanced_effects, "absent key = on");
+        // an explicit choice in the file is never overwritten by the default
+        let off = saved.replace("enhanced_effects: true", "enhanced_effects: false");
+        assert!(!ron::from_str::<GraphicsSettings>(&off).unwrap().enhanced_effects, "saved false stays off");
     }
 }

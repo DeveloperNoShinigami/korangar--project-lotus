@@ -1,0 +1,267 @@
+// Enhanced particle layer (w3-e3-7-enhanced-particles, user direction 2026-10-15 / 2026-11-01).
+// Modern particles of the enhanced renderer drawn WITH the official skill images (augment, never replace). These are Korangar
+// parameters, not exe values. Moddable: data\korangar\enhanced_effects.ron in any archive layer replaces this file; a missing or
+// broken file falls back to this one. Switch: Graphics Settings > "Enhanced effects" (on by default; off = classic images only).
+//
+// A row names the official visual it augments (`on`):
+//   Old(id)    the old CRagEffect id launched by the old effect host (skill packets, ground skills, skill units); start, owner /
+//              cell and end are the host's (old_effects.ron + skill_units.ron), the emitters end when the host ends.
+//   Cast(skill) the begin effect of a cast of the skill (ends with the cast or its cancel packet).
+//   Hit(skill)  the damage packet of the skill (ZC_NOTIFY_SKILL 0x01DE, the exe's Hit trigger): one start per packet with its hit count.
+//               Used by the flying-orb rows (w3-e3-8-bolt-projectiles, user direction 2026-11-02), see below.
+//   Option(bit) an actor option bit (0x1 = sight), runs while the bit is set.
+// Per emitter: `delay` = 16 ms steps after the official start, `steps` = emit time (None: until the official effect ends), `params` =
+// the generic emitter (world/effect/prim/emitter.rs EmitterParams; units: world units, a cell is 5, a body about 10 tall; steps of
+// 16 ms; alpha 0..255). Colours follow the official element (fire orange / yellow, cold blue / white, lightning blue-white,
+// holy light, mud brown, ghost white). Textures are the client's own `data\texture\effect\` glow / spark / smoke images.
+(
+    per_emitter_cap: 140,
+    rows: [
+        // ---- Fire ----
+        // Fire Ball 17 -> old 24 (sprite particles at 20 / 24 / 28 / 32).
+        (name: "Fire Ball", skill: 17, on: Old(24), emitters: [
+            (textures: ["effect\\fireparticle.tga", "effect\\fire_b.bmp"], delay: 20, steps: Some(14),
+                params: (count: 14, rate: 1.2, life: 30, shape: Ring, radius: 1.0, height: 6.0, direction: Sphere, speed: 0.6, speed_jitter: 0.7,
+                    gravity: 0.01, size: (3.2, 0.8), alpha: (255.0, 0.0), color: (255, 160, 60), additive: true)),
+            (textures: ["effect\\spark.bmp"], delay: 22, steps: Some(24),
+                params: (count: 8, rate: 0.8, life: 40, shape: Ring, radius: 2.5, height: 2.0, direction: Up, speed: 0.4, speed_jitter: 0.5,
+                    gravity: -0.003, size: (1.3, 0.3), alpha: (255.0, 0.0), color: (255, 190, 80), additive: true)),
+            (textures: ["effect\\fire_smoke_a.bmp"], delay: 26, steps: Some(24),
+                params: (count: 0, rate: 0.35, life: 45, shape: Ring, radius: 2.0, height: 4.0, direction: Up, speed: 0.22, speed_jitter: 0.1,
+                    size: (2.5, 6.0), alpha: (120.0, 0.0), color: (200, 120, 60), additive: true)),
+        ]),
+        // Fire Wall unit 0x7F -> old 25 on its cell, relaunched while the unit lives.
+        (name: "Fire Wall", skill: 18, on: Old(25), emitters: [
+            (textures: ["effect\\fireparticle.tga", "effect\\fire_a.bmp", "effect\\fire_b.bmp"], delay: 0,
+                params: (count: 5, rate: 1.1, life: 30, shape: Ring, radius: 2.3, height: 0.5, direction: Up, speed: 0.4, speed_jitter: 0.25,
+                    gravity: -0.004, size: (2.8, 0.8), alpha: (255.0, 0.0), color: (255, 150, 50), additive: true)),
+            (textures: ["effect\\spark.bmp", "effect\\star01.bmp"], delay: 0,
+                params: (count: 3, rate: 0.5, life: 50, shape: Ring, radius: 2.4, height: 3.0, direction: Up, speed: 0.3, speed_jitter: 0.4,
+                    gravity: -0.005, swirl: 4.0, size: (1.2, 0.2), alpha: (255.0, 0.0), color: (255, 200, 90), additive: true)),
+            (textures: ["effect\\fire_smoke.bmp"], delay: 6,
+                params: (count: 0, rate: 0.25, life: 55, shape: Ring, radius: 1.8, height: 6.0, direction: Up, speed: 0.2, speed_jitter: 0.1,
+                    size: (2.0, 5.5), alpha: (100.0, 0.0), color: (190, 110, 60), additive: true)),
+        ]),
+        // Meteor Storm 83 -> old 92 on the target cell: the host starts once per meteor (one ground packet each); the official STR's rock hits at
+        // about step 38. One solid molten meteor falls from the sky onto the cell (fall_height / fall_side, landing at `at`), shedding a fire
+        // trail, then a flash, flying embers and dust.
+        (name: "Meteor Storm", skill: 83, on: Old(92),
+            projectile: (at: [38], fall_height: 95.0, fall_side: 45.0, flight: 38, aim_height: 4.5, arc_side: 0.0, arc_up: 0.0, random_side: false, wobble: 0.0, follow_target: false,
+                orb_textures: ["effect\\new_strantumtremor\\new_strantumtremor\\str_stone_f_04.tga"], orb_color: (200, 165, 140), orb_size: 6.5, orb_solid: true,
+                glow_textures: ["effect\\fireparticle.tga"], glow_color: (255, 140, 50), glow_size: 11.0, glow_alpha: 150.0,
+                trail_textures: ["effect\\fireparticle.tga", "effect\\fire_b.bmp", "effect\\fire_smoke_a.bmp"], trail_rate: 3.0, trail_life: 34, trail_size: (6.5, 1.0),
+                trail_alpha: (255.0, 0.0), trail_color: (255, 150, 60), trail_spread: 1.6, trail_gravity: -0.01,
+                impact: (textures: ["effect\\fire_blast.bmp"], steps: Some(1),
+                    params: (count: 3, rate: 0.0, life: 16, shape: Point, height: 3.0, direction: Up, speed: 0.0,
+                        size: (5.0, 16.0), alpha: (255.0, 0.0), color: (255, 190, 110), additive: true))),
+            emitters: [
+            // embers thrown up by the impact
+            (textures: ["effect\\spark.bmp", "effect\\star01.bmp", "effect\\fireparticle.tga"], delay: 38, steps: Some(3),
+                params: (count: 40, rate: 0.0, life: 40, shape: Point, height: 3.0, direction: Sphere, speed: 1.3, speed_jitter: 0.9,
+                    gravity: 0.04, size: (2.2, 0.3), alpha: (255.0, 0.0), color: (255, 160, 60), additive: true)),
+            // dust ring
+            (textures: ["effect\\smoke.tga"], delay: 38, steps: Some(3),
+                params: (count: 10, rate: 0.0, life: 60, shape: Ring, radius: 4.0, height: 1.0, direction: Out, speed: 0.35, speed_jitter: 0.2,
+                    size: (3.0, 9.0), alpha: (170.0, 0.0), color: (150, 110, 80), additive: false)),
+        ]),
+        // ---- Cold ----
+        // Frost Diver 15 -> old 27 (a Spray from the ground at step 0).
+        (name: "Frost Diver", skill: 15, on: Old(27), emitters: [
+            (textures: ["effect\\iceparticle.bmp", "effect\\ice.tga"], delay: 0, steps: Some(30),
+                params: (count: 10, rate: 0.9, life: 34, shape: Ring, radius: 3.0, height: 0.5, direction: Up, speed: 1.2, speed_jitter: 0.7,
+                    gravity: 0.06, size: (2.6, 1.6), alpha: (255.0, 40.0), color: (170, 220, 255), additive: true)),
+            (textures: ["effect\\glow03.bmp"], delay: 0, steps: Some(40),
+                params: (count: 3, rate: 0.35, life: 50, shape: Ring, radius: 3.0, height: 1.0, direction: Up, speed: 0.12, speed_jitter: 0.1,
+                    size: (3.0, 7.0), alpha: (140.0, 0.0), color: (190, 225, 255), additive: true)),
+            (textures: ["effect\\star01.bmp"], delay: 4, steps: Some(40),
+                params: (count: 6, rate: 0.7, life: 40, shape: Ring, radius: 3.5, height: 2.0, direction: Up, speed: 0.3, speed_jitter: 0.4,
+                    size: (1.6, 0.2), alpha: (255.0, 0.0), color: (210, 240, 255), additive: true)),
+        ]),
+        // Storm Gust 89 -> old 89 on the target cell.
+        (name: "Storm Gust", skill: 89, on: Old(89), emitters: [
+            (textures: ["effect\\snow_a.bmp", "effect\\snow_b.bmp", "effect\\iceparticle.bmp"], delay: 0,
+                params: (count: 20, rate: 3.0, life: 50, shape: Ring, radius: 11.0, height: 30.0, direction: Down, speed: 0.55, speed_jitter: 0.4,
+                    swirl: 5.0, size: (1.8, 1.4), alpha: (255.0, 80.0), color: (200, 230, 255), additive: true)),
+            (textures: ["effect\\glow03.bmp"], delay: 0,
+                params: (count: 4, rate: 0.5, life: 60, shape: Ring, radius: 9.0, height: 2.0, direction: Up, speed: 0.15, speed_jitter: 0.1,
+                    swirl: 6.0, size: (4.0, 9.0), alpha: (120.0, 0.0), color: (190, 225, 255), additive: true)),
+            (textures: ["effect\\star01.bmp", "effect\\spark.bmp"], delay: 4,
+                params: (count: 6, rate: 0.8, life: 36, shape: Ring, radius: 10.0, height: 6.0, direction: Up, speed: 0.2, speed_jitter: 0.3,
+                    swirl: 9.0, size: (1.6, 0.2), alpha: (255.0, 0.0), color: (220, 245, 255), additive: true)),
+        ]),
+        // ---- Lightning ----
+        // Thunderstorm 21 -> old 30 (Hit on the target, Ground launch at the cell).
+        (name: "Thunderstorm", skill: 21, on: Old(30), emitters: [
+            (textures: ["effect\\lightning-1.bmp", "effect\\lightning-2.bmp", "effect\\lightning-3.bmp"], delay: 0,
+                params: (count: 1, rate: 0.12, life: 7, shape: Ring, radius: 8.0, height: 18.0, direction: Up, speed: 0.0,
+                    size: (8.0, 6.0), alpha: (255.0, 0.0), color: (200, 215, 255), additive: true)),
+            (textures: ["effect\\spark.bmp", "effect\\thunder_pang.bmp"], delay: 0,
+                params: (count: 8, rate: 1.0, life: 18, shape: Ring, radius: 8.0, height: 1.5, direction: Sphere, speed: 0.9, speed_jitter: 0.8,
+                    gravity: 0.04, size: (1.7, 0.3), alpha: (255.0, 0.0), color: (190, 205, 255), additive: true)),
+            (textures: ["effect\\lens_w.bmp"], delay: 0,
+                params: (count: 0, rate: 0.12, life: 12, shape: Ring, radius: 8.0, height: 2.0, direction: Up, speed: 0.0,
+                    size: (2.0, 7.0), alpha: (220.0, 0.0), color: (180, 195, 255), additive: true)),
+        ]),
+        // Lord of Vermilion 85 -> old 90 on the target cell.
+        (name: "Lord of Vermilion", skill: 85, on: Old(90), emitters: [
+            (textures: ["effect\\lightning-1.bmp", "effect\\lightning-2.bmp", "effect\\lightning-3.bmp"], delay: 0,
+                params: (count: 2, rate: 0.35, life: 8, shape: Ring, radius: 11.0, height: 22.0, direction: Up, speed: 0.0,
+                    size: (8.0, 6.0), alpha: (255.0, 0.0), color: (200, 215, 255), additive: true)),
+            (textures: ["effect\\spark.bmp", "effect\\thunder_pang.bmp"], delay: 0,
+                params: (count: 14, rate: 2.2, life: 18, shape: Ring, radius: 11.0, height: 1.5, direction: Sphere, speed: 1.0, speed_jitter: 0.8,
+                    gravity: 0.04, size: (1.8, 0.3), alpha: (255.0, 0.0), color: (190, 205, 255), additive: true)),
+            (textures: ["effect\\lightningorb.bmp", "effect\\lens_w.bmp"], delay: 0,
+                params: (count: 3, rate: 0.3, life: 40, shape: Ring, radius: 10.0, height: 4.0, direction: Up, speed: 0.1, speed_jitter: 0.1,
+                    swirl: 6.0, size: (2.4, 1.2), alpha: (200.0, 0.0), color: (170, 190, 255), additive: true)),
+            // Thunder strikes on random cells of the 9x9 area at the official thunder sound steps (old_effects.ron EF_LORD).
+        ],
+            projectile: (strike: true, at: [4, 20, 50, 80, 100, 130, 140, 180, 200], per_at: 3, scatter_cells: 4, count: Fixed(1), charge_count: 0,
+                strike_height: 45.0, strike_steps: 10, strike_jag: 10.0, strike_width: 2.4, strike_branches: 8, strike_branch_length: 12.0, strike_branch_jag: 3.0,
+                aim_height: 4.0, flight: 8,
+                orb_textures: ["effect\\lens_w.bmp"], orb_color: (255, 255, 255), orb_size: 2.6,
+                glow_textures: ["effect\\glow11.bmp"], glow_color: (120, 160, 255), glow_size: 4.5, glow_alpha: 100.0,
+                impact: (textures: ["effect\\spark.bmp", "effect\\thunder_pang.bmp"], steps: Some(2),
+                    // a radial burst of sparks flying outward along the ground
+                    params: (count: 44, rate: 0.0, life: 24, shape: Ring, radius: 0.5, height: 0.4, direction: Out, speed: 1.4, speed_jitter: 0.9,
+                        size: (1.5, 0.3), alpha: (255.0, 0.0), color: (190, 205, 255), additive: true))),
+        ),
+        // Jupitel Thunder 84 -> old 93 on the caster (an Orbit at step 0).
+        (name: "Jupitel Thunder", skill: 84, on: Old(93), emitters: [
+            (textures: ["effect\\lightningorb.bmp", "effect\\lens_w.bmp"], delay: 0,
+                params: (count: 4, rate: 0.5, life: 28, shape: Ring, radius: 5.0, height: 5.0, direction: Up, speed: 0.05, swirl: 14.0,
+                    size: (2.2, 1.2), alpha: (240.0, 0.0), color: (170, 190, 255), additive: true)),
+            (textures: ["effect\\spark.bmp", "effect\\thunder_pang.bmp"], delay: 0,
+                params: (count: 10, rate: 1.4, life: 16, shape: Ring, radius: 5.0, height: 5.0, direction: Out, speed: 0.6, speed_jitter: 0.7,
+                    swirl: 8.0, size: (1.6, 0.2), alpha: (255.0, 0.0), color: (190, 205, 255), additive: true)),
+            (textures: ["effect\\lightning-1.bmp", "effect\\lightning-2.bmp", "effect\\lightning-3.bmp"], delay: 0,
+                params: (count: 1, rate: 0.25, life: 7, shape: Ring, radius: 3.0, height: 7.0, direction: Up, speed: 0.0,
+                    size: (5.5, 4.5), alpha: (255.0, 0.0), color: (200, 215, 255), additive: true)),
+        ]),
+        // ---- Holy / earth / ghost ----
+        // Safety Wall unit 0x7E -> old 315 on its cell (a type 60 pillar for the unit's life).
+        (name: "Safety Wall", skill: 12, on: Old(315), emitters: [
+            // light motes drifting up around the rim
+            (textures: ["effect\\star01.bmp", "effect\\shine_y_01.bmp"], delay: 0,
+                params: (count: 14, rate: 1.5, life: 56, shape: Ring, radius: 3.6, height: 0.5, direction: Up, speed: 0.34, speed_jitter: 0.25,
+                    swirl: 4.0, size: (2.6, 0.8), alpha: (255.0, 0.0), color: (150, 205, 255), additive: true)),
+            // soft glow bodies rising over the pillar
+            (textures: ["effect\\glow01.bmp"], delay: 0,
+                params: (count: 4, rate: 0.3, life: 60, shape: Ring, radius: 2.4, height: 3.0, direction: Up, speed: 0.14, speed_jitter: 0.06,
+                    size: (4.2, 7.0), alpha: (190.0, 0.0), color: (140, 200, 255), additive: true)),
+            // rising shimmer
+            (textures: ["effect\\light_a.bmp", "effect\\light_b.bmp"], delay: 0,
+                params: (count: 0, rate: 0.6, life: 44, shape: Ring, radius: 3.0, height: 0.5, direction: Up, speed: 0.45, speed_jitter: 0.1,
+                    size: (1.6, 3.6), alpha: (230.0, 0.0), color: (180, 225, 255), additive: true)),
+        ]),
+        // Quagmire 92 -> old 95 on the target cell (unit 0x8E). The mud is a ground layer drawn under the sprites (flat_depth).
+        (name: "Quagmire", skill: 92, on: Old(95), emitters: [
+            (textures: ["effect\\smoke.tga"], delay: 0,
+                params: (count: 5, rate: 0.35, life: 60, shape: Ring, radius: 7.0, height: 0.4, direction: Out, speed: 0.02, speed_jitter: 0.02, flat: true, flat_depth: true,
+                    size: (3.0, 5.0), alpha: (150.0, 0.0), color: (140, 100, 60), additive: false)),
+            (textures: ["effect\\bubble_a1.bmp", "effect\\bubble_b1.bmp", "effect\\bubble_c1.bmp"], delay: 0,
+                params: (count: 3, rate: 0.5, life: 44, shape: Ring, radius: 7.0, height: 0.3, direction: Up, speed: 0.14, speed_jitter: 0.12,
+                    size: (0.6, 1.5), alpha: (230.0, 0.0), color: (200, 160, 100), additive: true)),
+            (textures: ["effect\\new_strantumtremor\\new_strantumtremor\\str_stone_f_04.tga"], delay: 0,
+                params: (count: 0, rate: 0.04, life: 24, shape: Ring, radius: 7.0, height: 0.5, direction: Up, speed: 0.55, speed_jitter: 0.4,
+                    gravity: 0.04, size: (0.9, 0.6), alpha: (255.0, 0.0), color: (190, 150, 110), additive: false)),
+        ]),
+        // Napalm Beat 11: the begin effect of the cast on the caster (ghost element).
+        (name: "Napalm Beat", skill: 11, on: Cast(11), emitters: [
+            (textures: ["effect\\glow11.bmp", "effect\\star01.bmp"], delay: 0,
+                params: (count: 4, rate: 0.9, life: 40, shape: Ring, radius: 5.0, height: 1.0, direction: Up, speed: 0.22, speed_jitter: 0.14,
+                    swirl: 9.0, size: (3.0, 0.8), alpha: (255.0, 0.0), color: (235, 242, 255), additive: true)),
+            (textures: ["effect\\star01.bmp"], delay: 0,
+                params: (count: 3, rate: 0.5, life: 34, shape: Ring, radius: 4.0, height: 8.0, direction: Down, speed: 0.12, speed_jitter: 0.1,
+                    swirl: -10.0, size: (1.8, 0.3), alpha: (255.0, 0.0), color: (245, 248, 255), additive: true)),
+        ]),
+        // Soul Strike 13: the begin effect of the cast on the caster (ghost element).
+        (name: "Soul Strike", skill: 13, on: Cast(13), emitters: [
+            (textures: ["effect\\glow11.bmp", "effect\\lens_w.bmp"], delay: 0,
+                params: (count: 3, rate: 0.7, life: 44, shape: Ring, radius: 5.5, height: 1.5, direction: Up, speed: 0.2, speed_jitter: 0.12,
+                    swirl: -10.0, size: (3.4, 1.0), alpha: (255.0, 0.0), color: (235, 242, 255), additive: true)),
+            (textures: ["effect\\star01.bmp"], delay: 0,
+                params: (count: 4, rate: 0.8, life: 36, shape: Ring, radius: 4.5, height: 9.0, direction: Down, speed: 0.15, speed_jitter: 0.1,
+                    swirl: 12.0, size: (2.0, 0.3), alpha: (255.0, 0.0), color: (245, 248, 255), additive: true)),
+        ]),
+        // ---- Bolts: flying orbs (w3-e3-8-bolt-projectiles, user direction 2026-11-02) ----
+        // With Enhanced effects ON these REPLACE the official falling bolts of the skill (replace_official: the official image is not
+        // drawn; its sounds, damage numbers, timing and host life stay). OFF: the classic images draw exactly as before.
+        // `projectile` is the generic projectile kind (enhanced_effects/projectile.rs): the cast packet starts `charge_count` orbs that appear
+        // one by one over the cast time (quick_steps when instant) in their `formation` (Ring / Arc) around the caster and hold there; the
+        // damage packet fires them (orbs are added or dropped to match its hits; `count` PerHit = one per hit), they leave `flight` steps
+        // before their arrival and fly to the target on a curved
+        // path (arc_side / arc_up, random side per orb, wobble) that follows it, arriving at aim_height above its feet exactly at their
+        // arrival step; trail_* are the particles the orb sheds, `impact` is the burst on arrival. `shape` Orb / Shard (a shard points along its
+        // way); `strike: true` draws no orb: a jagged beam from strike_height above the target hits it for strike_steps at each arrival;
+        // strike_branches thin arcs (strike_branch_length reach, strike_branch_jag) fork off it, new every step so they flicker.
+        // Timing (user ruling 2026-11-02): hit k of the damage packet lands at k hit intervals (0.2 s), exactly when its damage number
+        // appears, for every row; the orbs leave on their own `flight` steps before the cast ends. The hidden official effect keeps its
+        // own life, timing and sounds.
+        // Fire Bolt 19 -> old 31 (the Beam site from step 12 is replaced).
+        (name: "Fire Bolt", skill: 19, on: Hit(19), official: Some(31), replace_official: true,
+            projectile: (count: PerHit, charge_count: 3, formation: Arc, arc_degrees: 150.0, flight: 26, ring_radius: 7.0, ring_height: 11.0, ring_spread: 0.6, aim_height: 5.0,
+                arc_side: 9.0, arc_up: 7.0, wobble: 0.3,
+                orb_textures: ["effect\\fireorb.bmp"], orb_color: (255, 205, 120), orb_size: 2.6,
+                glow_textures: ["effect\\glow01.bmp"], glow_color: (255, 120, 40), glow_size: 7.0, glow_alpha: 200.0,
+                trail_textures: ["effect\\fireparticle.tga", "effect\\spark.bmp"], trail_rate: 1.8, trail_life: 22, trail_size: (2.4, 0.3),
+                trail_alpha: (255.0, 0.0), trail_color: (255, 170, 70), trail_spread: 0.8, trail_gravity: -0.012,
+                impact: (textures: ["effect\\fireparticle.tga", "effect\\spark.bmp"], steps: Some(2),
+                    params: (count: 36, rate: 0.0, life: 26, shape: Point, height: 5.0, direction: Sphere, speed: 0.9, speed_jitter: 0.9,
+                        gravity: 0.03, size: (2.8, 0.5), alpha: (255.0, 0.0), color: (255, 180, 70), additive: true)))),
+        // Cold Bolt 14 -> old 26 (the Beam site from step 12 is replaced).
+        (name: "Cold Bolt", skill: 14, on: Hit(14), official: Some(26), replace_official: true,
+            projectile: (count: PerHit, charge_count: 3, formation: Arc, arc_degrees: 150.0, shape: Shard, shard_length: 4.6, flight: 26, ring_radius: 7.0, ring_height: 11.0, ring_spread: 0.6, aim_height: 5.0,
+                arc_side: 9.0, arc_up: 5.0, wobble: 0.15,
+                orb_textures: ["effect\\iceparticle.bmp"], orb_color: (200, 235, 255), orb_size: 1.5,
+                glow_textures: ["effect\\glow03.bmp"], glow_color: (150, 210, 255), glow_size: 7.0, glow_alpha: 170.0,
+                trail_textures: ["effect\\star01.bmp", "effect\\frost_y_01.bmp", "effect\\iceparticle.bmp"], trail_rate: 1.5, trail_life: 26,
+                trail_size: (2.0, 0.2), trail_alpha: (255.0, 0.0), trail_color: (190, 230, 255), trail_spread: 0.9, trail_gravity: 0.01,
+                impact: (textures: ["effect\\iceparticle.bmp", "effect\\ice_fall_bb.bmp", "effect\\star01.bmp"], steps: Some(2),
+                    params: (count: 30, rate: 0.0, life: 30, shape: Point, height: 5.0, direction: Sphere, speed: 1.0, speed_jitter: 0.8,
+                        gravity: 0.05, size: (2.6, 0.6), alpha: (255.0, 0.0), color: (190, 230, 255), additive: true)))),
+        // Lightning Bolt 20 -> old 29 (a STR): no orbs, one bold jolt per damage tick.
+        (name: "Lightning Bolt", skill: 20, on: Hit(20), official: Some(29), replace_official: true,
+            projectile: (count: PerHit, charge_count: 0, strike: true, strike_height: 40.0, strike_steps: 11, strike_jag: 10.0, strike_width: 2.5,
+                strike_branches: 8, strike_branch_length: 12.0, strike_branch_jag: 3.0,
+                flight: 16, aim_height: 5.0,
+                arc_side: 3.0, arc_up: 2.0, wobble: 1.8,
+                orb_textures: ["effect\\lens_w.bmp"], orb_color: (255, 255, 255), orb_size: 2.6,
+                glow_textures: ["effect\\glow11.bmp"], glow_color: (110, 150, 255), glow_size: 8.0, glow_alpha: 150.0,
+                trail_textures: ["effect\\spark.bmp", "effect\\thunder_pang.bmp"], trail_rate: 3.0, trail_life: 12, trail_size: (1.8, 0.3),
+                trail_alpha: (255.0, 0.0), trail_color: (190, 210, 255), trail_spread: 1.6, trail_gravity: 0.0,
+                impact: (textures: ["effect\\spark.bmp", "effect\\thunder_pang.bmp", "effect\\crack_light_01.bmp"], steps: Some(2),
+                    params: (count: 52, rate: 0.0, life: 24, shape: Point, height: 5.0, direction: Sphere, speed: 1.5, speed_jitter: 1.2,
+                        gravity: 0.03, size: (2.2, 0.4), alpha: (255.0, 0.0), color: (190, 205, 255), additive: true)))),
+        // Soul Strike 13: no visual is launched by the exe tables, nothing to replace.
+        (name: "Soul Strike", skill: 13, on: Hit(13), replace_official: true,
+            projectile: (count: PerHit, charge_count: 5, charge_appear: 5, pop_in: 0.8, formation: Arc, arc_degrees: 200.0, flight: 14, ring_radius: 14.0, ring_height: 15.0, ring_spread: 0.6, aim_height: 5.0,
+                arc_side: 9.0, arc_up: 6.0, wobble: 0.2,
+                orb_textures: ["effect\\glow11.bmp"], orb_color: (255, 255, 255), orb_size: 2.8,
+                glow_textures: ["effect\\glow11.bmp"], glow_color: (205, 220, 240), glow_size: 9.0, glow_alpha: 170.0,
+                trail_textures: ["effect\\blast_stick_w.bmp", "effect\\glow11.bmp"], trail_rate: 2.4, trail_life: 32, trail_size: (2.6, 0.5),
+                trail_alpha: (220.0, 0.0), trail_color: (230, 236, 248), trail_spread: 1.2, trail_gravity: -0.03,
+                impact: (textures: ["effect\\glow11.bmp", "effect\\blast_stick_w.bmp", "effect\\star01.bmp"], steps: Some(2),
+                    params: (count: 28, rate: 0.0, life: 32, shape: Point, height: 5.0, direction: Sphere, speed: 0.8, speed_jitter: 0.6,
+                        gravity: -0.03, size: (3.2, 0.6), alpha: (245.0, 0.0), color: (225, 235, 250), additive: true)))),
+        // Napalm Beat 11: no visual is launched by the exe tables, nothing to replace.
+        (name: "Napalm Beat", skill: 11, on: Hit(11), replace_official: true,
+            projectile: (count: Fixed(1), charge_count: 1, formation: Arc, flight: 24, ring_radius: 6.5, ring_height: 10.0, ring_spread: 0.0, aim_height: 5.0,
+                arc_side: 8.0, arc_up: 5.0, wobble: 0.2,
+                orb_textures: ["effect\\glow11.bmp"], orb_color: (245, 248, 255), orb_size: 3.4,
+                glow_textures: ["effect\\glow11.bmp"], glow_color: (205, 220, 240), glow_size: 9.0, glow_alpha: 230.0,
+                trail_textures: ["effect\\blast_stick_w.bmp", "effect\\glow11.bmp"], trail_rate: 2.4, trail_life: 30, trail_size: (2.6, 0.5),
+                trail_alpha: (220.0, 0.0), trail_color: (230, 236, 248), trail_spread: 1.2, trail_gravity: -0.03,
+                impact: (textures: ["effect\\glow11.bmp", "effect\\blast_stick_w.bmp", "effect\\star01.bmp"], steps: Some(2),
+                    params: (count: 40, rate: 0.0, life: 28, shape: Point, height: 4.0, direction: Sphere, speed: 1.1, speed_jitter: 0.9,
+                        gravity: -0.02, size: (3.0, 0.6), alpha: (245.0, 0.0), color: (225, 235, 250), additive: true)))),
+        // Sight 10: the sight option bit (0x1) on the actor, flame orbs circling the body while it lasts.
+        (name: "Sight", skill: 10, on: Option(1), emitters: [
+            (textures: ["effect\\fireorb.bmp", "effect\\fireparticle.tga"], delay: 0,
+                params: (count: 3, rate: 0.12, life: 60, shape: Ring, radius: 6.5, height: 6.0, direction: Up, speed: 0.0, swirl: 7.0,
+                    size: (2.2, 2.0), alpha: (230.0, 60.0), color: (255, 160, 60), additive: true, attach: Host)),
+            (textures: ["effect\\spark.bmp"], delay: 0,
+                params: (count: 0, rate: 0.5, life: 30, shape: Ring, radius: 6.0, height: 6.0, direction: Up, speed: 0.15, speed_jitter: 0.1,
+                    swirl: 7.0, gravity: -0.002, size: (1.1, 0.2), alpha: (255.0, 0.0), color: (255, 190, 80), additive: true)),
+        ]),
+    ],
+)

@@ -166,6 +166,87 @@ pub trait Application: Sized + 'static {
     type TextLayouter: TextLayouter<Self>;
 
     fn set_current_theme_type(theme: Self::ThemeType);
+
+    /// Hit areas of a custom window frame (see [`WindowFrame::Custom`](crate::window::WindowFrame)). Returning
+    /// `None` makes the window fall back to the flat frame.
+    fn custom_frame_geometry(
+        _state: &rust_state::State<Self>,
+        _recipe: u32,
+        _area: crate::layout::area::Area,
+        _closable: bool,
+    ) -> Option<crate::window::CustomFrameGeometry> {
+        None
+    }
+
+    /// Where a window of `class` opens the first time, as the distance of its left edge (`None` centers it) and top
+    /// edge from the top left of the screen (`None` keeps the default placement). Windows that were moved are placed
+    /// by the window cache instead.
+    fn default_window_top(
+        _state: &rust_state::State<Self>,
+        _class: Self::WindowClass,
+        _screen: Self::Size,
+        _window: Self::Size,
+    ) -> Option<(Option<f32>, f32)> {
+        None
+    }
+
+    /// `Some(left)` pins a window of `class` to the bottom edge of the screen at this left edge (the original chat
+    /// window, which grows upwards with F10); its anchor is ignored. The window must report its exact height through
+    /// its minimum and maximum height.
+    fn pinned_window_left(_state: &rust_state::State<Self>, _class: Self::WindowClass) -> Option<f32> {
+        None
+    }
+
+    /// `Some(step)` makes a resizable window of `class` snap its size to `minimum + n * step` (the original whisper
+    /// window grows in 32 px steps). While it is resized, the dragged size accumulates unsnapped.
+    fn window_size_step(_state: &rust_state::State<Self>, _class: Self::WindowClass) -> Option<f32> {
+        None
+    }
+
+    /// `true` for the classes that return a [`window_size_step`](Self::window_size_step) (decided without the
+    /// state, while a drag is handled).
+    fn window_size_snaps(_class: Self::WindowClass) -> bool {
+        false
+    }
+
+    /// `Some((width, height))`: the size a new window of `class` opens with instead of its minimum size. It stays off
+    /// the [`window_size_step`](Self::window_size_step) grid until the window is resized.
+    fn default_window_size(_state: &rust_state::State<Self>, _class: Self::WindowClass) -> Option<(f32, f32)> {
+        None
+    }
+
+    /// `false` rejects the saved place of a window of `class` when it opens (`position` is its top left corner,
+    /// `size` its clamped size, `screen` the screen size): the window then opens at its default place and size.
+    fn saved_window_valid(
+        _state: &rust_state::State<Self>,
+        _class: Self::WindowClass,
+        _position: Self::Position,
+        _size: Self::Size,
+        _screen: Self::Size,
+    ) -> bool {
+        true
+    }
+
+    /// Where a window of `class` opens the first time, as the distance of its left edge from the left of the screen
+    /// (`None` centres it horizontally).
+    fn default_window_left(
+        _state: &rust_state::State<Self>,
+        _class: Self::WindowClass,
+        _screen: Self::Size,
+        _window: Self::Size,
+    ) -> Option<f32> {
+        None
+    }
+
+    /// Draw a custom window frame (background, title bar, system buttons). The window elements are added in a
+    /// layer above the frame.
+    fn draw_custom_frame<'a>(
+        _state: &'a rust_state::State<Self>,
+        _recipe: u32,
+        _layout: &mut crate::layout::WindowLayout<'a, Self>,
+        _frame: &crate::window::CustomFrameDraw<'a>,
+    ) {
+    }
 }
 
 /// A type for saving and loading window positions and sizes.
@@ -243,6 +324,13 @@ pub trait RenderLayer<App: Application> {
 
     /// Render a [`CustomInstruction`](RenderLayer::CustomInstruction).
     fn render_custom(&self, instruction: Self::CustomInstruction<'_>, clips: &[App::Clip]);
+
+    /// Everything rendered until [`end_window`](RenderLayer::end_window) belongs to one window (an application
+    /// that composes each window on its own, for example to colour key it, groups by this).
+    fn begin_window(&self) {}
+
+    /// Ends the window of [`begin_window`](RenderLayer::begin_window).
+    fn end_window(&self) {}
 }
 
 /// Glue between [`korangar_interface`] and the part of the application that

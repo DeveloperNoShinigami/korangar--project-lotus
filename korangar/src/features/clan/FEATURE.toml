@@ -1,0 +1,11 @@
+# Clan (w3-r18-friends-clan): CClanInfoMgr record (0x098A / 0x0988 / 0x0989), clan chat (0x098E in, 0x098D out via
+# `/cl` / `/clanchat` and the chat window's "Send to Clan"), the clan window UIClanInfoManageWnd 0xED (Ctrl+G).
+name = "clan"
+type_name = "Clan"
+window_classes = ["Clan"]
+network_event = true      # NetworkEvent::Clan(ClanEvent), handler in network.rs
+input_event = true        # InputEvent::Clan(ClanInput), handler in input.rs
+mcp_ops = true            # Op::Clan(ClanOp), tool kg_clan in mcp/tools/clan.rs
+packets = "clan"
+claims = ["0x0988","0x0989","0x098A","0x098D","0x098E"]
+takes_over_noops = ["ClanInfoPacket","ClanOnlineCountPacket"]

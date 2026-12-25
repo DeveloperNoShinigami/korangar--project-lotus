@@ -1,6 +1,6 @@
 use std::net::{IpAddr, SocketAddr};
 
-use ragnarok_packets::{AccountId, CharacterId, Sex};
+use ragnarok_packets::{AccountId, AuthToken, CharacterId, Sex};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::SupportedPacketVersion;
@@ -12,6 +12,8 @@ pub struct LoginServerLoginData {
     pub login_id1: u32,
     pub login_id2: u32,
     pub sex: Sex,
+    /// Web token of the login (0x0AC4); the party booking web API (Adventurer's Agency) authenticates with it.
+    pub auth_token: AuthToken,
 }
 
 #[derive(Debug, Clone, Copy)]

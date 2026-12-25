@@ -1,0 +1,208 @@
+// Registry class rows on the generic ribbon / rising-sparkle engine. Rows decoded from CHealEffect (kro_c1.exe vt 0xD60948, allocator vt 0xD4DE54), ids 253 312 313 320 325 (1113 1143 1144 are not decoded).
+// Facts: work\\phase2\\exe-facts\\effect-registry.md section "CHealEffect". Textures are below data\\texture.
+(
+    // 0x9AAB30 (vt[1]): [this+0x2C] = 0x64, the effect ends after 100 updates.
+    life: 100,
+    // 0x9AAB40 (vt[12], jump table 0x9AAB8C, byte table 0x9AAB98): the wave played for the id (below data\\wav).
+    // Updates are 16 ms ticks like the other CEffect engines.
+    // 0x9A9AA0 (type): 2 groups x 21 ribbon particles (list +0x104, update 0x9AB770): angle 18 * i + c4, c4 = 180 * group or a
+    // random 0..359 per group, elevation 90 degrees. c0 = ribbon height base (+0xC0), size = ring radius (+0x20).
+    curtains: [
+        (kind: 0, texture: "effect\\ring_white.tga", color: (140, 210, 140), c0: Fixed(60.0), angle: Group, size: (base: 4.6, group: 0.4), jitter: None, fade: 60),
+        (kind: 1, texture: "effect\\ring_white.tga", color: (140, 210, 140), c0: Fixed(60.0), angle: Group, size: (base: 4.6, group: 0.4), jitter: None, fade: 40),
+        (kind: 2, texture: "effect\\alpha_down.tga", color: (140, 210, 140), c0: Fixed(90.0), angle: Group, size: (base: 4.2, group: 0.1), jitter: None, fade: 40),
+        (kind: 3, texture: "effect\\alpha_down.tga", color: (255, 255, 255), c0: PerCall(base: 40.0, modulo: 20), angle: Random, size: (base: 4.5, group: 0.2), jitter: Some((modulo: 100, scale: 0.005)), fade: 30),
+        (kind: 4, texture: "effect\\alpha_down.tga", color: (140, 210, 140), c0: PerParticle(base: 40.0, modulo: 20), angle: Random, size: (base: 4.6, group: 0.2), jitter: None, fade: 60),
+        (kind: 5, texture: "effect\\ring_blue.tga", color: (100, 100, 255), c0: Fixed(60.0), angle: Group, size: (base: 4.6, group: 0.4), jitter: None, fade: 40),
+        (kind: 6, texture: "effect\\ring_white.tga", color: (115, 25, 115), c0: Fixed(60.0), angle: Group, size: (base: 4.6, group: 0.4), jitter: None, fade: 60),
+        (kind: 7, texture: "effect\\alpha_down.tga", color: (0, 255, 255), c0: PerParticle(base: 40.0, modulo: 20), angle: Random, size: (base: 4.6, group: 0.2), jitter: None, fade: 60),
+        (kind: 8, texture: "effect\\alpha_down.tga", color: (255, 255, 0), c0: PerParticle(base: 40.0, modulo: 20), angle: Random, size: (base: 4.6, group: 0.2), jitter: None, fade: 60),
+    ],
+    // 0x9AA090 (type): 2 groups x 21 cone particles (list +0x110, update 0x9AB970), c4 random per group, elevation
+    // 50 - 2 * group - drop degrees, size = base + group * 0.2 (0.1 for kind 2).
+    rings: [
+        (kind: 0, texture: "effect\\ring_white.tga", color: (140, 210, 140), c0: 12.0, size: (base: 5.0, group: 0.2), drop: 0, fade: 60),
+        (kind: 1, texture: "effect\\ring_white.tga", color: (140, 210, 140), c0: 18.0, size: (base: 5.0, group: 0.2), drop: 0, fade: 40),
+        (kind: 2, texture: "effect\\alpha_down.tga", color: (140, 210, 140), c0: 10.0, size: (base: 5.3, group: 0.1), drop: 4, fade: 30),
+        (kind: 5, texture: "effect\\ring_blue.tga", color: (100, 100, 255), c0: 18.0, size: (base: 5.0, group: 0.2), drop: 0, fade: 40),
+    ],
+    // 0x9A9680 (type): 4 sparkles (list +0x11C, pok1.tga, pok3.tga on the blink ages) at x, z in -6..6 rising `rise` per tick.
+    // size = base + (rand % modulo) * scale, rise = rise_base + (rand % 40) * 0.01. Colour (220, 250, 220) unless given.
+    sparks: [
+        (kind: 0, size: (base: 2.0, modulo: 10, scale: 0.1), rise_base: 0.4, color: None),
+        (kind: 1, size: (base: 2.0, modulo: 10, scale: 0.1), rise_base: 0.6, color: None),
+        (kind: 2, size: (base: 0.4, modulo: 40, scale: 0.1), rise_base: 0.4, color: None),
+        (kind: 3, size: (base: 2.0, modulo: 10, scale: 0.1), rise_base: 0.4, color: None),
+        (kind: 4, size: (base: 2.0, modulo: 10, scale: 0.1), rise_base: 0.3, color: None),
+        (kind: 6, size: (base: 2.0, modulo: 10, scale: 0.1), rise_base: 0.4, color: None),
+        (kind: 7, size: (base: 2.0, modulo: 10, scale: 0.1), rise_base: 0.4, color: Some((0, 255, 255))),
+        (kind: 8, size: (base: 2.0, modulo: 10, scale: 0.1), rise_base: 0.4, color: Some((255, 255, 0))),
+    ],
+    // 0x9AABF0: the spawn schedule per id (counter [this+0x100]). Every(period, phase, until): step <= until and step % period == phase.
+    effects: [
+        (id: 253, sound: Some("effect\\흡기.wav"), spawns: [(when: At(0), what: Curtain(5)), (when: At(0), what: Ring(5))]),
+        (id: 312, sound: Some("_heal_effect.wav"), blink: false, spawns: [(when: At(0), what: Curtain(4)), (when: Every(period: 6, phase: 0, until: 50), what: Spark(4))]),
+        (id: 313, sound: Some("_heal_effect.wav"), spawns: [(when: At(0), what: Curtain(0)), (when: At(0), what: Ring(0)), (when: Every(period: 6, phase: 0, until: 50), what: Spark(0))]),
+        (id: 320, sound: Some("_heal_effect.wav"), spawns: [(when: At(0), what: Curtain(3)), (when: Every(period: 6, phase: 0, until: 25), what: Spark(3))]),
+        (id: 325, sound: Some("_heal_effect.wav"), spawns: [
+            (when: At(0), what: Curtain(1)), (when: At(0), what: Ring(1)),
+            (when: At(1), what: Curtain(2)), (when: At(1), what: Ring(2)),
+            (when: Every(period: 6, phase: 0, until: 50), what: Spark(1)),
+            (when: Every(period: 9, phase: 2, until: 50), what: Spark(2)),
+        ]),
+        // NPC_LEASH / NPC_WIDELEASH ids > 0x145 (0x9AAD9F jump): no sound (the table 0x9AAB40 returns), one curtain at step 0, sparks every 6 up to 50.
+        // 1113 (0x9AB159): ring_white purple curtain, spark 6. 1143 (0x9AAF89): cyan alpha_down curtain, spark 7. 1144 (0x9AADBC): yellow, spark 8.
+        (id: 1113, sound: None, spawns: [(when: At(0), what: Curtain(6)), (when: Every(period: 6, phase: 0, until: 50), what: Spark(6))]),
+        (id: 1143, sound: None, spawns: [(when: At(0), what: Curtain(7)), (when: Every(period: 6, phase: 0, until: 50), what: Spark(7))]),
+        (id: 1144, sound: None, spawns: [(when: At(0), what: Curtain(8)), (when: Every(period: 6, phase: 0, until: 50), what: Spark(8))]),
+    ],
+    spark_textures: ("effect\\pok1.tga", "effect\\pok3.tga"),
+    // CThrowItemEffect (vt 0xD61CB0, allocator vt 0xD4DD40; throw.rs). Per-id setups of 0x9BD5C0 (the switch on [this+4]); textures are the UI
+    // item images (below data\\texture) or effect bmps. Flight: `speed` Steps(n) = distance / n per tick (0xD1D310 = 25), `arc` = [this+0xDC],
+    // `rise` = 0xD15B48 (8.0) / 0xD29CEC (15.0), `delay` = [this+0xCC], `outer` / `ghosts` = [this+0xD0] (ctor 1) / [this+0xD4] (ctor 4).
+    // Tints are the pushes of 0x9848C0 (R, G, B). Sounds: 0x9BD550 (298 _heal_effect.wav, 613-616 ninja throw, 914 spore explosion).
+    throws: [
+        // 0x9BD749 (setup copy 0x9BCCF0): empty bottle, green.
+        (id: 298, life: 300, texture: "유저인터페이스\\item\\빈병.bmp", size: 1.5, tint: (135, 255, 135), spin: 0.0, speed: Steps(25.0), arc: 30.0, sound: Some("_heal_effect.wav")),
+        // 0x9BD6F3 -> 0x9BCF80: empty potion bottle, tint by the extra argument (red 1, orange 2, yellow 3, white 4, blue 5, white 6), -1 = 1.
+        (id: 299, life: 300, texture: "유저인터페이스\\item\\빈포션병.bmp", size: 1.5, tint: (255, 255, 255), tint_by_item: [(1, (255, 135, 135)), (2, (255, 205, 135)), (3, (255, 255, 135)), (4, (255, 255, 255)), (5, (135, 135, 255)), (6, (255, 255, 255))], spin: 0.0, speed: Steps(25.0), arc: 30.0, sound: None),
+        // 0x9BD636: stone, fixed speed 2.0, low arc.
+        (id: 308, life: 300, texture: "유저인터페이스\\item\\돌.bmp", size: 1.0, tint: (255, 255, 255), spin: 0.0, speed: Fixed(2.0), arc: 10.0, sound: None),
+        // 0x9BD83E -> 0x9BCE20: fire bottle after 5 ticks, flat arc.
+        (id: 539, life: 300, texture: "유저인터페이스\\item\\화염병.bmp", size: 1.5, tint: (255, 255, 255), spin: 0.0, speed: Steps(25.0), arc: 1.0, delay: 5, sound: None),
+        // 0x9BD8E1 -> 0x9BCF80: berserk potion (same tint table as 299).
+        (id: 541, life: 300, texture: "유저인터페이스\\item\\버서크포션.bmp", size: 1.5, tint: (255, 255, 255), tint_by_item: [(1, (255, 135, 135)), (2, (255, 205, 135)), (3, (255, 255, 135)), (4, (255, 255, 255)), (5, (135, 135, 255)), (6, (255, 255, 255))], spin: 0.0, speed: Steps(25.0), arc: 30.0, sound: None),
+        // 0x9BD490: thrown blades (size 2, spin 330, speed 3.0, tint 255 200 255, life 200, arc 1.0).
+        (id: 600, life: 200, texture: "유저인터페이스\\item\\베넘나이프.bmp", size: 2.0, tint: (255, 200, 255), spin: 330.0, speed: Fixed(3.0), arc: 1.0, sound: None),
+        (id: 613, life: 200, texture: "유저인터페이스\\item\\수리검.bmp", size: 2.0, tint: (255, 200, 255), spin: 330.0, speed: Fixed(3.0), arc: 1.0, sound: Some("effect\\닌자_던지기.wav")),
+        (id: 614, life: 200, texture: "유저인터페이스\\item\\쿠나이_독.bmp", size: 2.0, tint: (255, 200, 255), spin: 330.0, speed: Fixed(3.0), arc: 1.0, sound: Some("effect\\닌자_던지기.wav")),
+        (id: 615, life: 200, texture: "유저인터페이스\\item\\풍마_열화.bmp", size: 2.0, tint: (255, 200, 255), spin: 330.0, speed: Fixed(3.0), arc: 1.0, sound: Some("effect\\닌자_던지기.wav")),
+        (id: 616, life: 200, texture: "effect\\coin_a.bmp", size: 2.0, tint: (255, 200, 255), spin: 330.0, speed: Fixed(3.0), arc: 1.0, sound: Some("effect\\닌자_던지기.wav")),
+        // 0x9BDA73 -> 0x9BD71F -> 0x9BCF80: bomb mushroom spore (extra argument -1 = 1: red tint).
+        (id: 914, life: 300, texture: "유저인터페이스\\item\\폭탄버섯포자.bmp", size: 1.5, tint: (255, 255, 255), tint_by_item: [(1, (255, 135, 135)), (2, (255, 205, 135)), (3, (255, 255, 135)), (4, (255, 255, 255)), (5, (135, 135, 255)), (6, (255, 255, 255))], spin: 0.0, speed: Steps(25.0), arc: 30.0, sound: Some("effect\\G스포어익스플로젼.wav")),
+        // 0x9BDA38 -> 0x9BCE20: acid bottle after 10 ticks.
+        (id: 980, life: 300, texture: "유저인터페이스\\item\\염산병.bmp", size: 1.5, tint: (255, 255, 255), spin: 0.0, speed: Steps(25.0), arc: 1.0, delay: 10, sound: None),
+        // 0x9BDAD4: 8 outer particles, 360 / 8 degrees apart (0x9BE340 tests the id 0x3D5); kunai, speed 1.5.
+        (id: 981, life: 200, texture: "유저인터페이스\\item\\쿠나이_독.bmp", size: 3.0, tint: (255, 200, 255), spin: 330.0, speed: Fixed(1.5), arc: 1.0, outer: 8, spread: true, sound: None),
+        // 0x9BDC0B: 10 outer coins (they share one direction), gold tint, speed 2.0, arc 10.
+        (id: 982, life: 200, texture: "effect\\coin_a.bmp", size: 2.5, tint: (255, 200, 0), spin: 330.0, speed: Fixed(2.0), arc: 10.0, outer: 10, sound: None),
+        // 0x9BDA88 runs 0x9BD490 and then falls into the 0x9BDAD4 setup: the kunai of 981 with one outer particle.
+        (id: 983, life: 200, texture: "유저인터페이스\\item\\쿠나이_독.bmp", size: 3.0, tint: (255, 200, 255), spin: 330.0, speed: Fixed(1.5), arc: 1.0, sound: None),
+    ],
+    // Registry classes built from CEZ2STR sub-effects (0x9C2D60: list arg 5 -> +0x160, 13 -> +0x184 = bottom; plain STR loader 0x9828B0).
+    // Offsets are in the client frame (y down). Facts: work\\phase2\\exe-facts\\old-effects.md section 15. Code: effect_registry\\composite.rs.
+    strs: [
+        // CCaneOfEvilEyeEffect (vt 0xD622F0). init 0x9C6530: 8 eyes (offset table 0x9C6598..0x9C665D), start STR 0xD62358, then the
+        // looped 0xD623A8 (update 0x9C6990). Lights 0x9C60B0 at init and every 1000 ms ([+C8] += 1000): eye + (0, 3.5 [0xD297C0], 0),
+        // start 0xD62438 then end 0xD624F8, then removed (0x9C6BE0), turned from the light to the centre, scale len * 0.0044 [0xD62550].
+        // The end phase 0x9C6320 (eyes -> 0xD623F0) runs only on unit message 0x35 (0x8A3408); not drawn here.
+        (
+            id: 2307,
+            pulse_ms: 1000,
+            hold: [
+                (offset: (-20.0, -12.0, -20.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye.str"], loop_last: true),
+                (offset: (0.0, -12.0, -20.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye.str"], loop_last: true),
+                (offset: (20.0, -12.0, -20.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye.str"], loop_last: true),
+                (offset: (-20.0, -12.0, 0.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye.str"], loop_last: true),
+                (offset: (20.0, -12.0, 0.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye.str"], loop_last: true),
+                (offset: (-20.0, -12.0, 20.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye.str"], loop_last: true),
+                (offset: (0.0, -12.0, 20.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye.str"], loop_last: true),
+                (offset: (20.0, -12.0, 20.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye\\npc_cane_of_evil_eye.str"], loop_last: true),
+            ],
+            pulse: [
+                (offset: (-20.0, -8.5, -20.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_end.str"], aim: Some(0.0044)),
+                (offset: (0.0, -8.5, -20.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_end.str"], aim: Some(0.0044)),
+                (offset: (20.0, -8.5, -20.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_end.str"], aim: Some(0.0044)),
+                (offset: (-20.0, -8.5, 0.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_end.str"], aim: Some(0.0044)),
+                (offset: (20.0, -8.5, 0.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_end.str"], aim: Some(0.0044)),
+                (offset: (-20.0, -8.5, 20.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_end.str"], aim: Some(0.0044)),
+                (offset: (0.0, -8.5, 20.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_end.str"], aim: Some(0.0044)),
+                (offset: (20.0, -8.5, 20.0), steps: ["NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_start.str", "NPC_CANE_OF_EVIL_EYE\\npc_cane_of_evil_eye_light\\npc_cane_of_evil_eye_light_03c_end.str"], aim: Some(0.0044)),
+            ],
+        ),
+        // CBlastForge (vt 0xD621CC). init 0x9C53A0: looped 0xD62234 (list 5) and 0xD62260 (list 13); 0x9C5200 frees and remakes the
+        // one-shot pair 0xD62294 (list 5) / 0xD622BC (list 13) at init and when now - [E0] >= 1000 ([E0] = now, update 0x9C5500); a
+        // finished 0xD62294 frees both. Render 0x9C57D0 draws the loops only while no pulse runs.
+        (
+            id: 2341,
+            pulse_ms: 1000,
+            pulse_replaces: true,
+            pulse_restarts: true,
+            pulse_ends_with_first: true,
+            hide_hold_during_pulse: true,
+            hold: [
+                (offset: (0.0, 0.0, 0.0), steps: ["blast_forge\\blast_forge\\blast_forge_5s.str"], loop_last: true),
+                (offset: (0.0, 0.0, 0.0), steps: ["blast_forge\\blast_forge\\blast_forge_5s_bottom.str"], loop_last: true, bottom: true),
+            ],
+            pulse: [
+                (offset: (0.0, 0.0, 0.0), steps: ["blast_forge\\blast_forge\\blast_forge.str"]),
+                (offset: (0.0, 0.0, 0.0), steps: ["blast_forge\\blast_forge\\blast_forge_bottom.str"], bottom: true),
+            ],
+        ),
+    ],
+    // ENHANCED STAND-INS, NOT EXE PARITY (standin.rs). New visuals for the classes whose exe renderers are not decoded yet; the
+    // exe decode stays a later parity item (old-effects.md section 15). Launch timing, owner, position, retry and wav stay
+    // exe-exact (skill_units.ron). Area and life are server-exact: each zone covers the cells its server unit damages (rAthena
+    // unit range r: (2r + 1)^2 cells around the unit cell) and lives from the unit's appear to its removal (no own life; every
+    // stand-in is tagged with its unit, owner-0 launches included). Zones are ground quads under the sprites with an edge band on
+    // the outer edge; textures are the ones the exe names where it names them. Not enhanced_effects.ron rows: they are the only
+    // image of the id, the Enhanced switch keeps them.
+    standins: [
+        // 1555 CEvilLandEffect: demonground (0xD4C128) as a dark zone. Each of the 9 Evil Land units (Layout 1) damages Unit Range
+        // Size 5 (13 at lv 10) around its cell, so each covers item + 1 cells (item = 2 * range, 0x89DEE1: the exe's N = item
+        // tiles); the 9 overlapping zones draw as one area with one outer edge (13 x 13 at lv 1, 29 x 29 at lv 10).
+        (
+            id: 1555,
+            zone: Some((texture: "effect\\evilland\\demonground.tga", cells: 11, cells_from_item: true, merge: true, color: (255, 235, 255, 230),
+                rim: Some((texture: "effect\\alpha_down.tga", color: (190, 40, 220, 230), width: 0.9)))),
+            fade_ms: 300,
+        ),
+        // 1080 CCloudKillEffect: a poison cloud of particle3.spr (0xD2E7D8) and ra_unlimit swirls over the unit's 7 x 7 area
+        // (rAthena SO_CLOUD_KILL Unit Range 3). The launch has owner 0; the zone ends with the unit (Duration1 = 1000 x level ms,
+        // skill.cpp:5769), not with the 5000 ms poison (Duration2). The exe's age check 0x992890 is not decoded.
+        (
+            id: 1080,
+            zone: Some((texture: "effect\\evilland\\demonground.tga", cells: 7, color: (120, 255, 110, 150),
+                rim: Some((texture: "effect\\alpha_down.tga", color: (130, 255, 90, 230), width: 1.2)))),
+            emitters: [
+                (sprites: ["이팩트\\particle3.spr"], steps: 120, params: (count: 12, rate: 0.6, life: 90, height: 1.0,
+                    start_offset: (-17.5, -17.5), start_jitter: (35.0, 35.0), direction: Up, speed: 0.04, speed_jitter: 0.04,
+                    size: (2.0, 3.0), alpha: (210.0, 0.0), color: (140, 255, 120), attach: Ground, sprite_scale: 1.5)),
+                (textures: ["effect\\ra_unlimit.tga"], steps: 120, params: (count: 4, rate: 0.12, life: 80, height: 2.5,
+                    start_offset: (-15.0, -15.0), start_jitter: (30.0, 30.0), direction: Up, speed: 0.03, size: (3.0, 6.0),
+                    alpha: (170.0, 0.0), color: (110, 255, 100), additive: true, attach: Ground)),
+            ],
+            fade_ms: 400,
+        ),
+        // 1088 CRectUpEffect (Power of Gaia): ring_yellow rising over the 3 x 3 cells of its init (x, z in -5, 0, 5; EL_POWER_OF_GAIA
+        // Layout 1). Owner-bound; the gate 1999 is in 16 ms ticks (a relaunch about every 32 s) and the unit lives 15000 ms
+        // (Duration1), so one launch, ended by the unit.
+        (
+            id: 1088,
+            zone: Some((texture: "effect\\evilland\\demonground.tga", cells: 3, color: (255, 215, 120, 120),
+                rim: Some((texture: "effect\\alpha_down.tga", color: (255, 220, 90, 230), width: 0.9)))),
+            emitters: [
+                (textures: ["effect\\ring_yellow.tga"], steps: 125, params: (count: 9, rate: 0.6, life: 45, height: 0.5,
+                    start_offset: (-7.5, -7.5), start_jitter: (15.0, 15.0), direction: Up, speed: 0.15, speed_jitter: 0.1,
+                    size: (2.5, 3.5), alpha: (220.0, 0.0), color: (255, 230, 140), additive: true, attach: Ground)),
+            ],
+            fade_ms: 250,
+        ),
+        // 1276 CSevereRainStorm: the skill's own falling arrows (new_severerainstorm sev_arrow_00..03) over the unit's 11 x 11
+        // area (rAthena WM_SEVERE_RAINSTORM Unit Range 5). The launch has owner 0 (live: one 1276 launch per unit); the zone ends
+        // with the unit (Duration1 3400 ms). The exe class life is not decoded.
+        (
+            id: 1276,
+            zone: Some((texture: "effect\\evilland\\demonground.tga", cells: 11, color: (150, 170, 255, 175),
+                rim: Some((texture: "effect\\alpha_down.tga", color: (170, 150, 255, 230), width: 1.4)))),
+            emitters: [
+                (textures: ["effect\\new_severerainstorm\\new_severerainstorm\\sev_arrow_00.bmp", "effect\\new_severerainstorm\\new_severerainstorm\\sev_arrow_01.bmp",
+                    "effect\\new_severerainstorm\\new_severerainstorm\\sev_arrow_02.bmp", "effect\\new_severerainstorm\\new_severerainstorm\\sev_arrow_03.bmp"],
+                    steps: 60, params: (count: 6, rate: 1.2, life: 32, height: 40.0, start_offset: (-27.5, -27.5),
+                    start_jitter: (55.0, 55.0), direction: Down, speed: 1.4, speed_jitter: 0.4, size: (6.0, 6.0),
+                    alpha: (240.0, 200.0), color: (255, 255, 255), additive: true, attach: Ground, ground: 0.5)),
+            ],
+            fade_ms: 300,
+        ),
+    ],
+)

@@ -13,7 +13,7 @@ use ragnarok_formats::action::ActionsData;
 use ragnarok_formats::version::GenericFormatMetadata;
 
 use super::error::LoadError;
-use crate::loaders::{FALLBACK_ACTIONS_FILE, GameFileLoader};
+use crate::loaders::GameFileLoader;
 use crate::world::{ActionEvent, Actions};
 
 const MAX_CACHE_COUNT: u32 = 256;
@@ -47,30 +47,29 @@ impl ActionLoader {
         #[cfg(feature = "debug")]
         let timer = Timer::new_dynamic(format!("load actions from {}", path.magenta()));
 
-        let bytes = match self.game_file_loader.get(&format!("data\\sprite\\{path}")) {
+        // No placeholder: an action file that can't be loaded is reported and the caller draws nothing (CResMgr::Get
+        // kro_c1.exe 0x500D00 returns NULL and reports the file, 0x5008E0).
+        let file_path = format!("data\\sprite\\{path}");
+        let bytes = match self.game_file_loader.get(&file_path) {
             Ok(bytes) => bytes,
-            Err(_error) => {
+            Err(error) => {
                 #[cfg(feature = "debug")]
-                {
-                    print_debug!("Failed to load actions: {:?}", _error);
-                    print_debug!("Replacing with fallback");
-                }
+                print_debug!("[{}] failed to load actions: {:?}", "error".red(), error);
 
-                return self.get_or_load(FALLBACK_ACTIONS_FILE);
+                self.game_file_loader.report_load_failure(&file_path);
+                return Err(LoadError::File(error));
             }
         };
         let mut byte_reader: ByteReader = ByteReader::with_default_metadata::<GenericFormatMetadata>(&bytes);
 
         let actions_data = match ActionsData::from_bytes(&mut byte_reader) {
             Ok(actions_data) => actions_data,
-            Err(_error) => {
+            Err(error) => {
                 #[cfg(feature = "debug")]
-                {
-                    print_debug!("Failed to load actions: {:?}", _error);
-                    print_debug!("Replacing with fallback");
-                }
+                print_debug!("[{}] failed to load actions: {:?}", "error".red(), error);
 
-                return self.get_or_load(FALLBACK_ACTIONS_FILE);
+                self.game_file_loader.report_load_failure(&file_path);
+                return Err(LoadError::Conversion(error));
             }
         };
 

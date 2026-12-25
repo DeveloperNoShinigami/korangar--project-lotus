@@ -101,7 +101,14 @@ impl Archive for FolderArchive {
     }
 
     fn hash(&self, hasher: &mut Hasher) {
-        let mut files: Vec<PathBuf> = self.file_mapping.values().cloned().collect();
+        // GRFs inside a folder are never read by the folder layer (they are separate, listed archives), so they are
+        // not hashed here: an install folder holds several GB of them.
+        let mut files: Vec<PathBuf> = self
+            .file_mapping
+            .values()
+            .filter(|file_path| !file_path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("grf")))
+            .cloned()
+            .collect();
         files.sort();
         files.iter().for_each(|file_path| match File::open(file_path) {
             Ok(file) => {

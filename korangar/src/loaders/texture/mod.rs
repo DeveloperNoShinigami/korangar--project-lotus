@@ -20,10 +20,7 @@ use wgpu::{
 };
 
 use super::error::LoadError;
-use super::{
-    FALLBACK_BMP_FILE, FALLBACK_JPEG_FILE, FALLBACK_PNG_FILE, FALLBACK_TGA_FILE, VideoLoader, fix_broken_texture_file_endings,
-    texture_file_dds_name,
-};
+use super::{FALLBACK_PNG_FILE, FALLBACK_TGA_FILE, VideoLoader, fix_broken_texture_file_endings, texture_file_dds_name};
 use crate::SHUTDOWN_SIGNAL;
 use crate::graphics::{BindlessSupport, Capabilities, Lanczos3Drawer, MipMapRenderPassContext, ShaderCompiler, Texture, TextureSet};
 use crate::loaders::GameFileLoader;
@@ -160,6 +157,16 @@ impl TextureLoader {
             TextureFormat::Rgba8UnormSrgb,
             transparent,
             image.as_raw(),
+        )
+    }
+
+    pub fn create_texture_set(&self, name: &str, textures: Vec<Arc<Texture>>) -> TextureSet {
+        TextureSet::new(
+            &self.device,
+            self.bindless_support,
+            self.max_texture_binding_array_count,
+            name,
+            textures,
         )
     }
 
@@ -462,7 +469,15 @@ impl TextureLoader {
                 match self.try_load_compressed(&path) {
                     Some(compressed_texture) => compressed_texture,
                     None => {
-                        let (texture_data, transparent) = self.load_texture_data(&path, false)?;
+                        let (texture_data, transparent) = match self.load_texture_data(&path, false) {
+                            Ok(texture_data) => texture_data,
+                            Err(error) => {
+                                // CTexMgr::CreateTexture gets the file from CResMgr::Get (kro_c1.exe 0x4EB80F),
+                                // which reports it (0x5008E0).
+                                self.game_file_loader.report_load_failure(&format!("data\\texture\\{path}"));
+                                return Err(error);
+                            }
+                        };
                         self.create_uncompressed_with_mipmaps(&path, transparent, texture_data)
                     }
                 }
@@ -502,8 +517,9 @@ impl TextureLoader {
             return None;
         }
 
+        // The cache holds the texture under the name of the file the client opens, after resnametable.txt.
+        let dds_file_path = texture_file_dds_name(&self.game_file_loader.resolve_path(&format!("data\\texture\\{path}")));
         let dds_file_name = texture_file_dds_name(path);
-        let dds_file_path = format!("data\\texture\\{dds_file_name}");
 
         if !self.game_file_loader.file_exists(&dds_file_path) {
             return None;
@@ -541,54 +557,39 @@ impl TextureLoader {
         #[cfg(feature = "debug")]
         let timer = Timer::new_dynamic(format!("load texture data from {}", path.magenta()));
 
-        let image_format = match &path[path.len() - 4..] {
-            ".bmp" | ".BMP" => ImageFormat::Bmp,
-            ".jpg" | ".JPG" => ImageFormat::Jpeg,
-            ".png" | ".PNG" => ImageFormat::Png,
-            ".tga" | ".TGA" => ImageFormat::Tga,
+        // There is no placeholder image: a file that is missing or can't be read is an error, and the caller decides
+        // what is drawn (the original client's CTexMgr hands out its 1x1 dummy texture, see `get_or_load_world`).
+        let image_format = match path.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase()).as_deref() {
+            Some("bmp") => ImageFormat::Bmp,
+            Some("jpg") => ImageFormat::Jpeg,
+            Some("png") => ImageFormat::Png,
+            Some("tga") => ImageFormat::Tga,
             _ => {
                 #[cfg(feature = "debug")]
-                {
-                    print_debug!("File with unknown image format found: {:?}", path);
-                    print_debug!("Replacing with fallback");
-                }
+                print_debug!("[{}] file with unknown image format: {:?}", "error".red(), path);
 
-                return self.load_texture_data(FALLBACK_PNG_FILE, raw);
+                return Err(LoadError::UnsupportedFormat(path.to_owned()));
             }
         };
 
         let file_data = match self.game_file_loader.get(&format!("data\\texture\\{path}")) {
             Ok(file_data) => file_data,
-            Err(_error) => {
+            Err(error) => {
                 #[cfg(feature = "debug")]
-                {
-                    print_debug!("Failed to load image: {:?}", _error);
-                    print_debug!("Replacing with fallback");
-                }
+                print_debug!("[{}] failed to load image: {:?}", "error".red(), error);
 
-                return self.load_texture_data(FALLBACK_PNG_FILE, raw);
+                return Err(LoadError::File(error));
             }
         };
         let reader = ImageReader::with_format(Cursor::new(file_data), image_format);
 
         let mut image_buffer = match reader.decode() {
             Ok(image) => image.to_rgba8(),
-            Err(_error) => {
+            Err(error) => {
                 #[cfg(feature = "debug")]
-                {
-                    print_debug!("Failed to decode image: {:?}", _error);
-                    print_debug!("Replacing with fallback");
-                }
+                print_debug!("[{}] failed to decode image {:?}: {:?}", "error".red(), path, error);
 
-                let fallback_path = match image_format {
-                    ImageFormat::Bmp => FALLBACK_BMP_FILE,
-                    ImageFormat::Jpeg => FALLBACK_JPEG_FILE,
-                    ImageFormat::Png => FALLBACK_PNG_FILE,
-                    ImageFormat::Tga => FALLBACK_TGA_FILE,
-                    _ => unreachable!(),
-                };
-
-                return self.load_texture_data(fallback_path, raw);
+                return Err(LoadError::UnsupportedFormat(format!("{path}: {error}")));
             }
         };
 
@@ -685,6 +686,16 @@ impl TextureLoader {
         };
 
         Ok(texture)
+    }
+
+    /// A texture of the 3D world (ground, model, effect, water). The original client gets these from
+    /// CTexMgr::GetTexture (kro_c1.exe 0x4EB3E0), which hands out its dummy texture 0xEE5BF8 when the file can't be
+    /// loaded: a 1x1 CTexture without a surface (built at 0x404E80), so the surface is drawn untextured. Drawn here
+    /// as one white texel (inferred from the D3D default for a stage without a texture; the exe's solid colour
+    /// rectangles 0x4D88F0 / 0xADC820 draw with the same dummy).
+    pub fn get_or_load_world(&self, path: &str) -> Arc<Texture> {
+        self.get_or_load(path, ImageType::Color)
+            .unwrap_or_else(|_| self.create_color(path, RgbaImage::from_pixel(1, 1, Rgba([255; 4])), false))
     }
 }
 
@@ -860,7 +871,7 @@ impl TextureSetBuilder {
                 self.videos.push(video);
             }
             false => {
-                texture = self.texture_loader.get_or_load(path, ImageType::Color).expect("can't load texture");
+                texture = self.texture_loader.get_or_load_world(path);
             }
         }
 

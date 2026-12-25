@@ -24,6 +24,7 @@ pub(crate) mod streaming;
 
 mod symphonia;
 mod transport;
+mod wav;
 
 use crate::frame::Frame;
 

@@ -1,0 +1,10 @@
+﻿# Roulette (w4-r23-cash-bank-misc): 0x0A19..0x0A22.
+name = "roulette"
+type_name = "Roulette"
+window_classes = ["Roulette"]
+network_event = true      # NetworkEvent::Roulette(RouletteEvent), handler in network.rs
+input_event = true        # InputEvent::Roulette(RouletteInput), handler in input.rs
+mcp_ops = true            # Op::Roulette(RouletteOp), tool kg_roulette in mcp/tools/roulette.rs
+packets = "roulette"
+takes_over_noops = []
+

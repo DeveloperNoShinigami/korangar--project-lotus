@@ -7,6 +7,10 @@ Cargo (the Rust package manager) can best be installed and managed through [Rust
 Note that Korangar requires Rust nightly to compile. If you need help configuring Rustup accordingly, please
 read [this stackoverflow issue](https://stackoverflow.com/questions/58226545/how-to-switch-between-rust-toolchains).
 
+# Game files
+
+To run the client you also need original game files: see [Game files you need](../README.md#game-files-you-need).
+
 # OS-specific
 
 ### 🪟 Notes on Windows

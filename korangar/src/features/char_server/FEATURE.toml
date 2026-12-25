@@ -1,0 +1,12 @@
+# Character server extras (w4-r26-charserver): rename (0x08FC/0x08FD, old name check 0x028D/0x028E), block list 0x020D,
+# pincode 0x08B8/0x08B9/0x08BA/0x08BE/0x08C5, accessible map list 0x0840 (taken over from w0-infra: the package builds the list window UISelectServerWnd, mode 0x1E, and the size-mismatch box) and 0x0841, refused entry 0x0074.
+name = "char_server"
+type_name = "CharServer"
+server = "char"
+window_classes = ["ChangeName","Pincode","AccessibleMaps"]
+network_event = true
+input_event = true
+mcp_ops = true
+packets = "char_server"
+claims = ["0x028D","0x028E","0x08FC","0x08FD","0x020D","0x08B8","0x08B9","0x08BA","0x08BE","0x08C5","0x0840","0x0841","0x0074"]
+takes_over_noops = ["CharacterBanListPacket","LoginPincodePacket"]

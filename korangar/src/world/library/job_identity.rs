@@ -5,7 +5,7 @@ use hashbrown::HashMap;
 use mlua::Lua;
 use ragnarok_packets::JobId;
 
-use super::{HashMapExt, Library, LuaExt, Table};
+use super::{HashMapExt, Library, LuaExt, Table, fix_encoding};
 use crate::loaders::GameFileLoader;
 
 pub struct JobIdentity(Cow<'static, str>);
@@ -24,6 +24,7 @@ impl Table for JobIdentity {
         let state = Lua::load_from_game_files(game_file_loader, &[
             "data\\luafiles514\\lua files\\datainfo\\jobidentity.lub",
             "data\\luafiles514\\lua files\\datainfo\\npcidentity.lub",
+            "data\\luafiles514\\lua files\\datainfo\\jobname.lub",
         ])?;
 
         let globals = state.globals();
@@ -62,6 +63,13 @@ impl Table for JobIdentity {
             }
         }
 
+        // The original client names NPC/monster sprites through JobNameTable, so it wins over the key name.
+        if let Ok(job_names) = globals.get::<mlua::Table>("JobNameTable") {
+            for (key, value) in job_names.pairs::<u16, String>().flatten() {
+                result.insert(JobId(key), JobIdentity(fix_encoding(value).into()));
+            }
+        }
+
         Ok(result.compact())
     }
 
@@ -70,7 +78,9 @@ impl Table for JobIdentity {
     }
 
     fn get<'a, 'b>(library: &'a Library, key: Self::Key<'b>) -> &'a Self {
-        static DEFAULT: JobIdentity = JobIdentity(Cow::Borrowed("1_f_maria"));
+        // The exe (CSession::GetJobSpriteName 0x853FB0) hands out an empty name for a job id that is in none of its
+        // tables, so no sprite is found and nothing is drawn. There is no default sprite such as `1_f_maria`.
+        static DEFAULT: JobIdentity = JobIdentity(Cow::Borrowed(""));
         Self::try_get(library, key).unwrap_or(&DEFAULT)
     }
 }

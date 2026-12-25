@@ -1,0 +1,12 @@
+# Timed character delete (w2-r26a-char-delete): reserve 0x0827/0x0828, cancel 0x082B/0x082C, final delete 0x0829/0x082A,
+# countdown on the slot card and the Delete reservation / Cancel reservation / Delete buttons of the ver3 select window.
+name = "char_delete"
+type_name = "CharDelete"
+server = "char"
+window_classes = []
+network_event = true
+input_event = true
+mcp_ops = false
+packets = "char_delete"
+claims = ["0x0827","0x0828","0x0829","0x082A","0x082B","0x082C"]
+takes_over_noops = []

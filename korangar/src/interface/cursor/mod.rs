@@ -81,6 +81,11 @@ impl MouseCursor {
         self.animation_state.update(client_tick);
     }
 
+    #[cfg(feature = "mcp")]
+    pub fn state(&self) -> MouseCursorState {
+        self.cursor_state
+    }
+
     pub fn set_state(&mut self, state: MouseCursorState, client_tick: ClientTick) {
         if client_tick.0 > self.locked_until.0 {
             // Cursor is unlocked

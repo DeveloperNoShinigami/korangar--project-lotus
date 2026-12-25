@@ -1,0 +1,11 @@
+# Refine (w4-r22-refine-enchant): UIRefiningWnd, grade enchant, enchant, item reform, Laphine synthesis / upgrade, the repair,
+# weapon refine and crafting lists, and their packets (rathena_2026 clif.cpp / packets_struct.hpp, packet lengths
+# kro_c1.exe table).
+name = "refine"
+type_name = "Refine"
+window_classes = ["Refining", "GradeEnchant", "Enchant", "ItemReform", "Laphine", "LaphineUpgrade", "RefineList"]
+network_event = true      # NetworkEvent::Refine(RefineEvent), handler in network.rs
+input_event = true        # InputEvent::Refine(RefineInput), handler in input.rs
+mcp_ops = true            # Op::Refine(RefineOp), tools kg_refine / kg_repair / kg_enchant / kg_laphine in mcp/tools/refine.rs
+packets = "refine"
+claims = ["0x0AA0","0x0AA1","0x0AA2","0x0AA3","0x0AA4","0x0188","0x0ADA","0x0221","0x0222","0x0223","0x0B65","0x0B66","0x01FE","0x018D","0x018E","0x018F","0x01AD","0x01AE","0x025A","0x025B","0x0B59","0x0B5A","0x0B5B","0x0B5C","0x0B5D","0x0B5E","0x0B8F","0x0B90","0x0B91","0x0B92","0x0B9B","0x0B9C","0x0B9D","0x0B9E","0x0B9F","0x0BA0","0x0A4E","0x0A4F","0x0A50","0x0A70","0x0AB4","0x0AB5","0x0AB6","0x0AB7"]

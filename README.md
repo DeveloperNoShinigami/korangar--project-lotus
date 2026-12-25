@@ -2,6 +2,121 @@
 
 # [Korangar](https://github.com/vE5li/korangar)
 
+<br clear="left" />
+
+> ## Project Lotus fork (Korangar client)
+>
+> This fork is the game client of **Project Lotus**. The project restores Ragnarok Online's mechanics on a modern stack, where AI agents take part as players and GM assistants (later NPCs, monsters and bosses), and where every tool can be operated by any AI agent through [MCP](https://modelcontextprotocol.io).
+>
+> | Repository | Role |
+> |---|---|
+> | **korangar--project-lotus** (this repo) | Game client: player build, and a dev build with MCP |
+> | [rathena_2026](https://github.com/DeveloperNoShinigami/rathena_2026) | Game server |
+> | [openkore--agent](https://github.com/DeveloperNoShinigami/openkore--agent) | AI agent players and GM assistants (connect as normal players) |
+> | [GRFEditor---Agent](https://github.com/DeveloperNoShinigami/GRFEditor---Agent) | Client archive tool with MCP |
+> | [ActEditor--Agent](https://github.com/DeveloperNoShinigami/ActEditor--Agent) | Sprite animation tool, MCP planned |
+> | [RagnarokSDE---Agent](https://github.com/DeveloperNoShinigami/RagnarokSDE---Agent) | Server database tool, MCP planned |
+>
+> **Goals:**
+> - Fully restore RO mechanics (NPCs, systems, content) on Korangar's existing architecture, continuing where upstream stopped, while staying compatible with rAthena.
+> - **Two builds from one codebase:**
+>   - **Player client:** the normal build, with no MCP code and no extra ports.
+>   - **Dev client:** built with the compile-time Cargo feature `mcp` (port `17424`). It lets agents log in with a player or GM account to test mechanics, drive the game and take screenshots. See [mcp/README.md](mcp/README.md).
+> - OpenKore agent players are server-side players, so any client, dev or player, sees them like other players; no client changes are needed for that.
+>
+> | Build | Command (Windows: from a `vcvars64` shell with NASM on `PATH`) |
+> |---|---|
+> | Player | `cargo build --release` (no MCP code, no extra port) |
+> | Dev | `cargo build --release --features mcp` (implies `debug`) |
+>
+> Run either with `korangar\` as the working directory (`cd korangar` then `..\target\release\korangar.exe`).
+>
+## Game files you need
+
+Korangar does not ship the original game files. To run it you need:
+
+1. A **2022 kRO client** whose `data.grf` and `rdata.grf` are GRF version 0x200.
+2. The contents of the `Renewal\` folder (`data\` and `System\`) of [llchrisll/ROenglishRE](https://github.com/llchrisll/ROenglishRE/tree/f0aa39740f3506655d6052739005d74e017a5bcc) **at commit `f0aa39740f3506655d6052739005d74e017a5bcc`**, copied over that client. The project's current version does not work.
+3. Optional, for music: the client's `BGM\` folder copied to `korangar\BGM`.
+
+Then tell Korangar where that client folder is, in one of two ways:
+
+- set the environment variable `KORANGAR_CLIENT_DIR` to the folder, or
+- put the folder path on the first line of `korangar\client\client_dir.txt` (UTF-8; create the `client` folder if it is not there).
+
+Korangar lists missing files when it starts. The full list of files it reads from the client folder, with their sources and SHA-256 hashes, is [`client_files.ron`](korangar/archive/data/korangar/client_files.ron). If you downloaded the translation project as a ZIP, the log shows about 25 "differs" warnings: only the line ends differ and they are harmless.
+
+Korean text is drawn with Windows' own Korean font (Gulim), so on another PC it can sit 1-2 px differently.
+
+## Set up and play
+
+Windows 10 or 11 (64 bit) is the only system this fork is tested on. You need the game files above and a server.
+
+### The easy way: the ready-to-play download
+
+1. Download `Korangar-Classic-....zip` from the [latest release](https://github.com/DeveloperNoShinigami/korangar--project-lotus/releases/latest) and unzip it.
+2. Copy your 2022 Ragnarok client into its `RO` folder, then the English translation (`data` and `System`) over it.
+3. Start a server on your PC ([rathena_2026](https://github.com/DeveloperNoShinigami/rathena_2026)), or enter the address of someone else's in `archive\data\sclientinfo.xml`.
+4. Double-click `Play.bat`.
+
+`READ ME FIRST.txt` in the download has the same steps with more detail. How to log in the first time is under [Play](#5-play) below.
+
+The rest of this section is for building the client yourself.
+
+### 1. Install the build tools
+
+- [Git](https://git-scm.com/downloads/win)
+- [Rustup](https://rustup.rs/). It fetches the right Rust version (`nightly-2026-02-01`) by itself.
+- Visual Studio Build Tools with **Desktop development with C++** and the **C++ ATL** component
+- [NASM](https://www.nasm.us/) and [slangc](https://github.com/shader-slang/slang/releases), both on your `PATH` (tested with NASM 2.16.03 and slangc 2026.20)
+
+### 2. Start a server
+
+The client only speaks packet version **20220406**, so use [rathena_2026](https://github.com/DeveloperNoShinigami/rathena_2026), which is set up for it. Its README explains the database, the settings and how to start it.
+
+The client's server list is `korangar\archive\data\sclientinfo.xml`. Its first entry, `Local rAthena`, is a server on your own PC (`127.0.0.1:6900`). To play on another PC's server, change that address.
+
+### 3. Build the client
+
+Open the **x64 Native Tools Command Prompt for VS** and run:
+
+```bat
+git clone https://github.com/DeveloperNoShinigami/korangar--project-lotus.git
+cd korangar--project-lotus
+cargo build --release
+```
+
+### 4. Point it to your game files
+
+```bat
+mkdir korangar\client
+echo C:\path\to\your\RO client> korangar\client\client_dir.txt
+```
+
+### 5. Play
+
+```bat
+cd korangar
+set WGPU_BACKEND=dx12
+..\target\release\korangar.exe
+```
+
+Always start it from the `korangar` folder. `WGPU_BACKEND=dx12` picks DirectX 12; the default (Vulkan) ran out of memory on one of our test PCs.
+
+The first login creates your account: type the name you want followed by `_m` (male) or `_f` (female), and a password. After that, log in with the name without the ending. Do not reuse a real password: a password saved in the client is stored as plain text.
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| A "Missing" message at the start | The folder in `client_dir.txt` is wrong, or the translation files were not copied over the client. The message lists the files. |
+| A message about the GRF version | Your RO client is too new. It must be a 2022 client with GRF version 0x200. |
+| Korean names, missing buttons or window frames | The translation files are missing, or not the version named above. |
+| The game closes at the start | Set `WGPU_BACKEND=dx12` as shown above. |
+| Login fails | Check that the login, char and map servers are running and that `new_account: yes` is set on the server. |
+
+> Upstream: [vE5li/korangar](https://github.com/vE5li/korangar). The original README follows.
+
 [![Build](https://github.com/ve5li/korangar/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/ve5li/korangar/actions?query=workflow%3ABuild)
 [![Tests](https://github.com/ve5li/korangar/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/ve5li/korangar/actions?query=workflow%3ATests)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)

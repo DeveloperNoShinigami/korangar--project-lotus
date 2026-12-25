@@ -1,11 +1,11 @@
-#[cfg(feature = "debug")]
+﻿#[cfg(feature = "debug")]
 use cgmath::Vector2;
 #[cfg(feature = "debug")]
 use korangar_debug::profiling::FrameMeasurement;
 use korangar_interface::event::{ClickHandler, Event, EventQueue};
 use korangar_networking::{InventoryItem, ShopItem};
 use ragnarok_packets::{
-    AccountId, BuyOrSellOption, CharacterId, CharacterServerInformation, EntityId, HotbarSlot, ShopId, SkillId, SoldItemInformation,
+    BuyOrSellOption, CharacterId, CharacterServerInformation, EntityId, HotbarSlot, ShopId, SkillId, SoldItemInformation,
     StatUpType, TilePosition,
 };
 use rust_state::State;
@@ -30,6 +30,12 @@ pub enum InputEvent {
         /// Account password.
         password: String,
     },
+    /// Leave the server selection and go back to the login window.
+    CancelServerSelection,
+    /// Opens or closes the "Please wait" box (kg_toggle_window wait).
+    ToggleWaitWindow,
+    /// Opens or closes the loading screen (kg_toggle_window loading; the map load opens it itself).
+    ToggleLoadingWindow,
     /// Select a character server.
     SelectServer {
         /// Selected character server.
@@ -41,6 +47,8 @@ pub enum InputEvent {
     LogOut,
     /// Log out of the character server.
     LogOutCharacter,
+    /// Ask "Do you want to return to the login screen?" first (the close button of the character select).
+    ConfirmLogOutCharacter,
     /// Exit Korangar.
     Exit,
     /// Zoom the player camera.
@@ -63,8 +71,28 @@ pub enum InputEvent {
     ToggleEquipmentWindow,
     /// Open or close the skill tree window. Only works while playing.
     ToggleSkillTreeWindow,
+    /// Open or close the Emoji List (Alt+L, exe 0x63EA58). Only works while playing.
+    ToggleEmotionListWindow,
     /// Open or close the stats window. Only works while playing.
     ToggleStatsWindow,
+    /// Open or close the Basic Info window (kg_toggle_window). Only works while playing.
+    ToggleBasicInfoWindow,
+    /// F1-F9 pressed: cast the slot `column` (0..9) of the active hotbar row.
+    CastHotbarKey { column: usize },
+    /// F1-F9 released.
+    StopHotbarKey { column: usize },
+    /// Alt+V (exe 0x63E7C4, Basic Info button 0xC2): small / large Basic Info.
+    ToggleBasicInfoMini,
+    /// Alt+` (exe 0x63F03C, UIMenuIconWnd 0x133): hide / show the Basic Info menu tray.
+    ToggleBasicInfoMenuTray,
+    /// Ctrl+F12: next hotbar row.
+    CycleHotbarRow,
+    /// F12 (exe 0x63EB9D -> shortcut button 0xD0): show the bar, or one row more, hiding it past row 4.
+    StepHotbarRows,
+    /// Shortcut bar close button (exe button 0xC1).
+    CloseHotbar,
+    /// Shortcut bar `btn_plus` / `btn_minus`: show one row more (+1) or less (-1).
+    ChangeHotbarRows { delta: isize },
     /// Open or close the game settings window.
     ToggleGameSettingsWindow,
     /// Open or close the interface settings window.
@@ -75,6 +103,10 @@ pub enum InputEvent {
     ToggleAudioSettingsWindow,
     /// Open or close the friend list window. Only works while playing.
     ToggleFriendListWindow,
+    /// Alt+F10: show or hide the chat window. Only works while playing.
+    ToggleChatWindow,
+    /// F10: next chat window height.
+    CycleChatHeight,
     /// Close the most recently opened or clicked closable window.
     CloseTopWindow,
     /// Toggle if the user interface should be rendered or not.
@@ -95,11 +127,26 @@ pub enum InputEvent {
         slot: usize,
         /// Name of the new character.
         name: String,
+        /// Female character.
+        female: bool,
+        /// Doram race (start job 4218) instead of human.
+        doram: bool,
+        /// Hair style (1 to 23 human, 1 to 6 doram).
+        hair_style: u16,
+        /// Hair colour (0 to 8).
+        hair_color: u16,
+    },
+    /// Ask for the e-mail address that confirms deleting a character (opens the input box).
+    OpenDeleteCharacterInput {
+        /// Id of the character to be deleted.
+        character_id: CharacterId,
     },
     /// Delete a character.
     DeleteCharacter {
         /// Id of the character to be deleted.
         character_id: CharacterId,
+        /// E-mail address of the account (the character server checks it).
+        email: String,
     },
     /// Switch the characters of two slots.
     SwitchCharacterSlot {
@@ -178,32 +225,6 @@ pub enum InputEvent {
     StopSkill {
         /// Slot of the hotbar that the skill is bound to.
         slot: HotbarSlot,
-    },
-    /// Add a new friend.
-    AddFriend {
-        /// Name of the character to befriend.
-        character_name: String,
-    },
-    /// Remove a current friend.
-    RemoveFriend {
-        /// Account id of the friend.
-        account_id: AccountId,
-        /// Character id of the friend.
-        character_id: CharacterId,
-    },
-    /// Reject a pending friend request.
-    RejectFriendRequest {
-        /// Account id of the requestor.
-        account_id: AccountId,
-        /// Character id of the requestor.
-        character_id: CharacterId,
-    },
-    /// Accept a pending friend request.
-    AcceptFriendRequest {
-        /// Account id of the requestor.
-        account_id: AccountId,
-        /// Character id of the requestor.
-        character_id: CharacterId,
     },
     /// Buy items from a shop.
     BuyItems {
@@ -318,6 +339,43 @@ pub enum InputEvent {
     /// Open a window to inspect a frame.
     #[cfg(feature = "debug")]
     InspectFrame { measurement: FrameMeasurement },
+    // Input events of the feature slices, one variant per feature (see plan.md section 2.1).
+    // @@FEATURE-INPUTS-BEGIN (generated by work/phase2/tools/wt/regen-registrations.ps1 - do not edit)
+    Achievements(crate::features::achievements::AchievementsInput),
+    Attendance(crate::features::attendance::AttendanceInput),
+    Bank(crate::features::bank::BankInput),
+    BgInstanceGm(crate::features::bg_instance_gm::BgInstanceGmInput),
+    Cart(crate::features::cart::CartInput),
+    CashShop(crate::features::cash_shop::CashShopInput),
+    CharDelete(crate::features::char_delete::CharDeleteInput),
+    CharServer(crate::features::char_server::CharServerInput),
+    Talk(crate::features::chat::TalkInput),
+    Chatroom(crate::features::chatroom::ChatroomInput),
+    Clan(crate::features::clan::ClanInput),
+    Combat(crate::features::combat::CombatInput),
+    CompanionAi(crate::features::companion_ai::CompanionAiInput),
+    Friends(crate::features::friends::FriendsInput),
+    Guild(crate::features::guild::GuildInput),
+    Homunculus(crate::features::homunculus::HomunculusInput),
+    Items(crate::features::items::ItemsInput),
+    Mercenary(crate::features::mercenary::MercenaryInput),
+    Minimap(crate::features::minimap::MinimapInput),
+    Npc(crate::features::npc::NpcInput),
+    Options(crate::features::options::OptionsInput),
+    Party(crate::features::party::PartyInput),
+    Pets(crate::features::pets::PetsInput),
+    PlayerMenu(crate::features::player_menu::PlayerMenuInput),
+    Quest(crate::features::quest::QuestInput),
+    Refine(crate::features::refine::RefineInput),
+    Reputation(crate::features::reputation::ReputationInput),
+    Rodex(crate::features::rodex::RodexInput),
+    Roulette(crate::features::roulette::RouletteInput),
+    SearchStore(crate::features::search_store::SearchStoreInput),
+    Storage(crate::features::storage::StorageInput),
+    Stylist(crate::features::stylist::StylistInput),
+    Trade(crate::features::trade::TradeInput),
+    Vending(crate::features::vending::VendingInput),
+    // @@FEATURE-INPUTS-END
 }
 
 impl From<InputEvent> for Event<ClientState> {

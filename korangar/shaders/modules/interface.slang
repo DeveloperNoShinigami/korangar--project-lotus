@@ -21,6 +21,32 @@ public struct RectangleInstanceData {
     public var texture_size: float2;
     public var rectangle_type: uint;
     public var texture_index: int;
+    /// The window the rectangle belongs to when that window is colour keyed (1..), else 0.
+    public var layer: uint;
+};
+
+/// The original client uploads each top-level window as its own A1R5G5B5 texture and drops the value 0xFC1F
+/// (0x4D2980, 0x4CF080, 0x4CF260-0x4CF28E): R >= 248, G <= 7, B >= 248 in sRGB, here as linear values between
+/// 247/248 and 7/8. Windows whose last DrawBitmap was a TGA / PNG (alpha mode, 0x4D29A6) are not keyed (layer 0).
+public func is_color_key(color: float4) -> bool {
+    return color.a >= 0.5 && color.r >= 0.9344 && color.g <= 0.00228 && color.b >= 0.9344;
+}
+
+/// The depth a window's fragments test against: the marker pass (`fs_mark`) writes it where the window's last
+/// opaque write is a keyed pixel, so the window's own fragments skip that pixel and the windows beneath show
+/// (the keyed pixel of the window's texture). Unkeyed rectangles use 1.0, which no marker writes.
+public func layer_depth(layer: uint) -> float {
+    return layer == 0 ? 1.0 : float(layer) / 65536.0;
+}
+
+public struct InterfaceFragment {
+    public float4 color : SV_Target;
+    public float depth : SV_Depth;
+};
+
+/// The output of the marker draw (`fs_mark`): depth only, no colour.
+public struct MarkFragment {
+    public float depth : SV_Depth;
 };
 
 public struct RectangleVertexInput {

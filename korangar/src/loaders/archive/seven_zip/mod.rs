@@ -52,6 +52,11 @@ impl Archive for SevenZipArchive {
     fn from_path(path: &Path) -> Self {
         #[cfg(feature = "debug")]
         let timer = Timer::new_dynamic(format!("load game data from {}", path.display().magenta()));
+        // A file rebuilt at the same path (the re-patched Lua cache) must not be read through the handle that was cached
+        // for the old file: its entry offsets would point into the old bytes and every read would come back zeroed.
+        // ponytail: only this thread's handle; the archives are rebuilt at startup, on the loading thread.
+        FILE_CACHE.with(|cache| cache.borrow_mut().remove(path));
+
         let mut archive_file = File::open(path).expect("can't open archive");
         let password = sevenz_rust2::Password::empty();
 

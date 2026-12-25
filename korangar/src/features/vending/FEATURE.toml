@@ -1,0 +1,11 @@
+# Vending and buying store (R14/F-09..F-11, w3-r14-cart-vending).
+name = "vending"
+type_name = "Vending"
+window_classes = ["VendShopMake", "VendMirror", "VendShop", "VendPurchase", "VendMyShop", "VendConfirm", "VendLog", "VendQuantity", "VendQuestion"]
+network_event = true      # NetworkEvent::Vending(VendingEvent), handler in network.rs
+input_event = true        # InputEvent::Vending(VendingInput), handler in input.rs
+mcp_ops = true            # Op::Vending(VendingOp), tools in mcp/tools/vending.rs
+packets = "vending"       # ragnarok-packets/src/feature_packets/vending.rs
+# C2S 0x012E 0x0130 0x01B2 0x0801 0x0811 0x0815 0x0817 0x0819; S2C 0x012D 0x0131 0x0135 0x0137 0x09E5 0x0A28 0x0B3D
+# 0x0B40 0x0810 0x0812 0x0813 0x0814 0x0816 0x0818 0x081A 0x081C 0x0824 0x09E6 (0x0132 in sprites.rs).
+takes_over_noops = []

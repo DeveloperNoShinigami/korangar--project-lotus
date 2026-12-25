@@ -473,7 +473,28 @@ impl PacketCallback for PacketHistoryCallback {
         }));
     }
 
-    fn unknown_packet(&self, bytes: Vec<u8>) {
+    fn unknown_packet(&self, mut bytes: Vec<u8>) {
+        // The networking code steps over packets that are in its length table; a packet that is not in it makes
+        // it drop the rest of the received data. Tell the two cases apart (and ignore a packet that has not fully
+        // arrived yet: it is reported once it is complete).
+        match korangar_networking::describe_unhandled_packet(&bytes) {
+            korangar_networking::UnhandledPacket::Incomplete { .. } => return,
+            korangar_networking::UnhandledPacket::Skippable { header, length } => {
+                bytes.truncate(length);
+
+                // MCP dev build: make skipped packets visible to agents (`kg_get_state.packet_skips`).
+                #[cfg(feature = "mcp")]
+                crate::mcp::record_packet_skip(header, length);
+                #[cfg(not(feature = "mcp"))]
+                let _ = header;
+            }
+            korangar_networking::UnhandledPacket::NoLength { .. } => {
+                // MCP dev build: make unparsable packets visible to agents.
+                #[cfg(feature = "mcp")]
+                crate::mcp::record_packet_problem("unknown (no-length, rest of the read dropped)", &bytes);
+            }
+        }
+
         let packet = UnknownPacket { bytes };
 
         // NOTE: Since this is just for debugging purposes we don't care if sending the
@@ -498,6 +519,10 @@ impl PacketCallback for PacketHistoryCallback {
     }
 
     fn failed_packet(&self, bytes: Vec<u8>, error: Box<ConversionError>) {
+        // MCP dev build: make unparsable packets visible to agents.
+        #[cfg(feature = "mcp")]
+        crate::mcp::record_packet_problem("failed to parse", &bytes);
+
         let packet = ErrorPacket { bytes, error };
 
         // NOTE: Since this is just for debugging purposes we don't care if sending the

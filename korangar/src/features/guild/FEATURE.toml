@@ -1,0 +1,15 @@
+# Guild (R11, w3-r11-guild): guild window and tabs, create / invite / join / leave / expel, positions, notice, emblem,
+# alliances / antagonists, guild chat, the guild helper / create / disband windows, the guild message boxes, the skill info window.
+name = "guild"
+type_name = "Guild"
+window_classes = ["Guild", "GuildAccept", "GuildAllyAccept", "GuildHelper", "GuildTip", "GuildCreate", "GuildDisband", "GuildMessage", "GuildSkillInfo"]
+network_event = true      # NetworkEvent::Guild(GuildEvent), handler in network.rs
+input_event = true        # InputEvent::Guild(GuildInput), handler in input.rs
+mcp_ops = true            # Op::Guild(GuildOp), tool kg_guild in mcp/tools/guild.rs
+packets = "guild"
+# Also handled but not claimable: 0x0A82 / 0x0A83 / 0x016D (missing from packet-ownership.csv), 0x0160 (the guild
+# position rights list, ZC_POSITION_INFO; the csv gives it to w3-r25-minimap as a minimap position packet) and 0x01D6
+# (map type, w4-r27; the overhead emblems need it). Not handled although assigned here: 0x00DC / 0x00DD (chat room
+# member enter / exit, not guild packets).
+claims = ["0x014C","0x014D","0x014E","0x014F","0x0151","0x0152","0x0153","0x0155","0x0156","0x0159","0x015B","0x015D","0x015E","0x0161","0x0162","0x0165","0x0166","0x0167","0x0168","0x0169","0x016A","0x016B","0x016E","0x016F","0x0170","0x0171","0x0172","0x0173","0x0174","0x017E","0x017F","0x0180","0x0181","0x0183","0x0184","0x0185","0x01EB","0x02F7","0x0916","0x0AFD","0x0B27","0x0B28","0x0B2C","0x0B2D","0x0B2E","0x0B46","0x0B47","0x0B7B","0x0B7C","0x0B7D"]
+takes_over_noops = ["FixEntityPositionPacket","GuildInfoPacket"]

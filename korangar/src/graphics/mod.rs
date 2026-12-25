@@ -373,6 +373,8 @@ pub(crate) struct GlobalContext {
     pub(crate) resolved_color_texture: Option<AttachmentTexture>,
     pub(crate) supersampled_color_texture: Option<AttachmentTexture>,
     pub(crate) interface_buffer_texture: AttachmentTexture,
+    /// Per-window colour key marks (see `interface.slang`).
+    pub(crate) interface_depth_texture: AttachmentTexture,
     pub(crate) directional_shadow_map_texture: AttachmentTexture,
     pub(crate) directional_shadow_translucence_texture: AttachmentTexture,
     pub(crate) point_shadow_map_textures: CubeArrayTexture,
@@ -665,7 +667,7 @@ impl GlobalContext {
         let point_shadow_map_textures = Self::create_point_shadow_textures(device, point_shadow_size);
         let resolved_color_texture = Self::create_resolved_color_texture(device, forward_size, msaa);
         let supersampled_color_texture = Self::create_supersampled_texture(device, screen_size, ssaa);
-        let interface_buffer_texture = Self::create_interface_texture(device, interface_size);
+        let (interface_buffer_texture, interface_depth_texture) = Self::create_interface_texture(device, interface_size);
 
         let picker_value_buffer = Buffer::with_capacity(
             device,
@@ -825,6 +827,7 @@ impl GlobalContext {
             resolved_color_texture,
             supersampled_color_texture,
             interface_buffer_texture,
+            interface_depth_texture,
             directional_shadow_map_texture,
             directional_shadow_translucence_texture,
             point_shadow_map_textures,
@@ -959,13 +962,16 @@ impl GlobalContext {
         }
     }
 
-    fn create_interface_texture(device: &Device, interface_size: ScreenSize) -> AttachmentTexture {
+    fn create_interface_texture(device: &Device, interface_size: ScreenSize) -> (AttachmentTexture, AttachmentTexture) {
         let interface_screen_factory = AttachmentTextureFactory::new(device, interface_size, 1, None);
 
-        interface_screen_factory.new_attachment(
-            "interface buffer",
-            INTERFACE_TEXTURE_FORMAT,
-            AttachmentTextureType::ColorAttachment,
+        (
+            interface_screen_factory.new_attachment(
+                "interface buffer",
+                INTERFACE_TEXTURE_FORMAT,
+                AttachmentTextureType::ColorAttachment,
+            ),
+            interface_screen_factory.new_attachment("interface depth", RENDER_TO_TEXTURE_DEPTH_FORMAT, AttachmentTextureType::Depth),
         )
     }
 
@@ -1069,7 +1075,7 @@ impl GlobalContext {
         self.supersampled_color_texture = supersampled_color_texture;
         self.tile_light_count_texture = tile_light_count_texture;
 
-        self.interface_buffer_texture = Self::create_interface_texture(device, self.interface_size);
+        (self.interface_buffer_texture, self.interface_depth_texture) = Self::create_interface_texture(device, self.interface_size);
 
         self.tile_light_indices_buffer = Self::create_tile_light_indices_buffer(device, self.forward_size);
 
@@ -1238,7 +1244,7 @@ impl GlobalContext {
             self.screen_size
         };
 
-        self.interface_buffer_texture = Self::create_interface_texture(device, self.interface_size);
+        (self.interface_buffer_texture, self.interface_depth_texture) = Self::create_interface_texture(device, self.interface_size);
     }
 
     fn global_bind_group_layout(device: &Device) -> &'static BindGroupLayout {

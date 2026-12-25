@@ -93,6 +93,47 @@ struct PlayingAmbient {
     last_start: Instant,
 }
 
+/// Load result and play count of a sound effect, for the dev tools.
+#[cfg(feature = "debug")]
+#[derive(Clone, Debug, Default)]
+pub struct SoundEffectStatus {
+    /// The path below `data\wav`.
+    pub path: String,
+    /// The file was found and decoded.
+    pub loaded: bool,
+    /// Sample rate of the decoded file (0 for a format the original client
+    /// can't play).
+    pub sample_rate: u32,
+    /// Decoded frames (0 for a format the original client can't play: it loads
+    /// but stays silent).
+    pub frames: usize,
+    /// Times the sound was handed to a track.
+    pub plays: u32,
+    /// The last load error.
+    pub error: Option<String>,
+    /// Seconds the last non-spatial play has played, at the backend rate (its
+    /// whole length once it stopped).
+    pub played_seconds: f64,
+    /// The last non-spatial play is still playing.
+    pub playing: bool,
+}
+
+#[cfg(feature = "debug")]
+fn count_play(status: &mut HashMap<SoundEffectKey, SoundEffectStatus>, key: SoundEffectKey) {
+    if let Some(status) = status.get_mut(&key) {
+        status.plays += 1;
+    }
+}
+
+/// A one-shot sound effect whose load took too long (or failed) is dropped. An
+/// ambient sound waits for its load: it starts the cycle of a source in reach,
+/// dropping it would keep the source silent until the listener comes back
+/// (`clear_ambient_sound` drops it on a map change).
+fn waited_too_long(sound_type: &QueuedSoundEffectType, queued_time: Instant, now: Instant) -> bool {
+    !matches!(sound_type, QueuedSoundEffectType::AmbientSound { .. })
+        && now.duration_since(queued_time).as_secs_f32() > MAX_QUEUE_TIME_SECONDS
+}
+
 #[repr(transparent)]
 struct CachedSoundEffect(StaticSoundData);
 
@@ -145,6 +186,10 @@ struct EngineContext<F> {
     queued_sound_effect: Vec<QueuedSoundEffect>,
     scratchpad: Vec<AmbientKey>,
     sound_effect_paths: GenerationalSlab<SoundEffectKey, String>,
+    #[cfg(feature = "debug")]
+    sound_effect_status: HashMap<SoundEffectKey, SoundEffectStatus>,
+    #[cfg(feature = "debug")]
+    last_plays: HashMap<SoundEffectKey, StaticSoundHandle>,
     sound_effect_track: TrackHandle,
 }
 
@@ -196,6 +241,10 @@ impl<F: FileLoader> AudioEngine<F> {
             queued_sound_effect: Vec::default(),
             scratchpad: Vec::default(),
             sound_effect_paths: GenerationalSlab::default(),
+            #[cfg(feature = "debug")]
+            sound_effect_status: HashMap::default(),
+            #[cfg(feature = "debug")]
+            last_plays: HashMap::default(),
             sound_effect_track,
         });
         AudioEngine { engine_context }
@@ -205,6 +254,26 @@ impl<F: FileLoader> AudioEngine<F> {
     pub fn cache_statistics(&self) -> CacheStatistics {
         let context = self.engine_context.lock().unwrap();
         context.cache.statistics()
+    }
+
+    /// Load result and play count of every registered sound effect.
+    #[cfg(feature = "debug")]
+    pub fn sound_effect_status(&self) -> Vec<SoundEffectStatus> {
+        let context = self.engine_context.lock().unwrap();
+        let mut status: Vec<SoundEffectStatus> = context
+            .sound_effect_status
+            .iter()
+            .map(|(key, status)| {
+                let mut status = status.clone();
+                if let Some(handle) = context.last_plays.get(key) {
+                    status.played_seconds = handle.position();
+                    status.playing = handle.state() != PlaybackState::Stopped;
+                }
+                status
+            })
+            .collect();
+        status.sort_by(|a, b| a.path.cmp(&b.path));
+        status
     }
 
     /// Mutes or unmutes the audio.
@@ -240,6 +309,11 @@ impl<F: FileLoader> AudioEngine<F> {
 
         let sound_effect_key = context.sound_effect_paths.insert(path.to_string()).expect("mapping slab is full");
         context.lookup.insert(path.to_string(), sound_effect_key);
+        #[cfg(feature = "debug")]
+        context.sound_effect_status.insert(sound_effect_key, SoundEffectStatus {
+            path: path.to_string(),
+            ..Default::default()
+        });
 
         if !context.loading_sound_effect.contains(&sound_effect_key) {
             context.loading_sound_effect.insert(sound_effect_key);
@@ -404,9 +478,17 @@ impl<F: FileLoader> EngineContext<F> {
             .map(|cached_sound_effect| cached_sound_effect.0.clone())
         {
             Some(data) => {
-                if let Err(_error) = self.sound_effect_track.play(data.clone()) {
-                    #[cfg(feature = "debug")]
-                    print_debug!("[{}] can't play sound effect: {:?}", "error".red(), _error);
+                #[cfg(feature = "debug")]
+                count_play(&mut self.sound_effect_status, sound_effect_key);
+                match self.sound_effect_track.play(data.clone()) {
+                    Ok(_handle) => {
+                        #[cfg(feature = "debug")]
+                        self.last_plays.insert(sound_effect_key, _handle);
+                    }
+                    Err(_error) => {
+                        #[cfg(feature = "debug")]
+                        print_debug!("[{}] can't play sound effect: {:?}", "error".red(), _error);
+                    }
                 }
             }
             None => {
@@ -440,6 +522,8 @@ impl<F: FileLoader> EngineContext<F> {
 
                 match self.spatial_sound_effect_track.add_spatial_sub_track(position, spatial_track) {
                     Ok(mut spatial_track_handle) => {
+                        #[cfg(feature = "debug")]
+                        count_play(&mut self.sound_effect_status, sound_effect_key);
                         if let Err(_error) = spatial_track_handle.play(data) {
                             #[cfg(feature = "debug")]
                             print_debug!("[{}] can't play sound effect: {:?}", "error".red(), _error);
@@ -509,6 +593,8 @@ impl<F: FileLoader> EngineContext<F> {
             {
                 Some(data) => {
                     let data = data.volume(sound_config.volume);
+                    #[cfg(feature = "debug")]
+                    count_play(&mut self.sound_effect_status, sound_effect_key);
                     match spatial_track_handle.play(data.clone()) {
                         Ok(handle) => {
                             if let Some(cycle) = sound_config.cycle {
@@ -632,6 +718,14 @@ impl<F: FileLoader> EngineContext<F> {
                 } => {
                     self.loading_sound_effect.remove(&key);
 
+                    #[cfg(feature = "debug")]
+                    if let Some(status) = self.sound_effect_status.get_mut(&key) {
+                        status.loaded = true;
+                        status.sample_rate = sound_effect.sample_rate;
+                        status.frames = sound_effect.frames.len();
+                        status.error = None;
+                    }
+
                     if let Err(_error) = self.cache.insert(key, CachedSoundEffect(*sound_effect)) {
                         #[cfg(feature = "debug")]
                         print_debug!(
@@ -648,6 +742,11 @@ impl<F: FileLoader> EngineContext<F> {
                     message: _message,
                 } => {
                     self.loading_sound_effect.remove(&key);
+
+                    #[cfg(feature = "debug")]
+                    if let Some(status) = self.sound_effect_status.get_mut(&key) {
+                        status.error = Some(_message.clone());
+                    }
 
                     #[cfg(feature = "debug")]
                     print_debug!(
@@ -673,8 +772,7 @@ impl<F: FileLoader> EngineContext<F> {
         let now = Instant::now();
 
         self.queued_sound_effect.retain(|queued| {
-            if queued.queued_time.duration_since(now).as_secs_f32() > MAX_QUEUE_TIME_SECONDS {
-                // We waited too long.
+            if waited_too_long(&queued.sound_type, queued.queued_time, now) {
                 return false;
             }
 
@@ -689,9 +787,17 @@ impl<F: FileLoader> EngineContext<F> {
 
             match queued.sound_type {
                 QueuedSoundEffectType::Sound => {
-                    if let Err(_error) = self.sound_effect_track.play(data) {
-                        #[cfg(feature = "debug")]
-                        print_debug!("[{}] can't play sound effect: {:?}", "error".red(), _error);
+                    #[cfg(feature = "debug")]
+                    count_play(&mut self.sound_effect_status, queued.sound_effect_key);
+                    match self.sound_effect_track.play(data) {
+                        Ok(_handle) => {
+                            #[cfg(feature = "debug")]
+                            self.last_plays.insert(queued.sound_effect_key, _handle);
+                        }
+                        Err(_error) => {
+                            #[cfg(feature = "debug")]
+                            print_debug!("[{}] can't play sound effect: {:?}", "error".red(), _error);
+                        }
                     }
                 }
                 QueuedSoundEffectType::SpatialSound { position, range } => {
@@ -705,6 +811,8 @@ impl<F: FileLoader> EngineContext<F> {
 
                     match self.spatial_sound_effect_track.add_spatial_sub_track(position, spatial_track) {
                         Ok(mut spatial_track_handle) => {
+                            #[cfg(feature = "debug")]
+                            count_play(&mut self.sound_effect_status, queued.sound_effect_key);
                             if let Err(_error) = spatial_track_handle.play(data) {
                                 #[cfg(feature = "debug")]
                                 print_debug!("[{}] can't play sound effect: {:?}", "error".red(), _error);
@@ -721,6 +829,8 @@ impl<F: FileLoader> EngineContext<F> {
                         && let Some(sound_config) = self.ambient_sound.get(ambient_key)
                     {
                         let data = data.volume(sound_config.volume);
+                        #[cfg(feature = "debug")]
+                        count_play(&mut self.sound_effect_status, queued.sound_effect_key);
                         match spatial_track_handle.play(data.clone()) {
                             Ok(handle) => {
                                 if let Some(cycle) = sound_config.cycle {
@@ -755,6 +865,11 @@ impl<F: FileLoader> EngineContext<F> {
         }) {
             if let Some(spatial_track) = self.active_spatial_tracks.get_mut(&playing.key) {
                 playing.last_start = now;
+
+                #[cfg(feature = "debug")]
+                if let Some(sound_config) = self.ambient_sound.get(playing.key) {
+                    count_play(&mut self.sound_effect_status, sound_config.sound_effect_key);
+                }
 
                 match spatial_track.play(playing.data.clone()) {
                     Ok(handle) => {
@@ -837,11 +952,26 @@ fn spawn_async_load(
     key: SoundEffectKey,
 ) {
     spawn(move || {
-        let full_path = format!("{SOUND_EFFECT_BASE_PATH}\\{path}");
+        // A path with ".." (the exe's "..\..\BGM\Msg_NewMsg.wav") names the file in the folder beside "data".
+        let joined = format!("{SOUND_EFFECT_BASE_PATH}\\{path}");
+        let mut parts: Vec<&str> = Vec::new();
+        for part in joined.split('\\') {
+            match part {
+                ".." => {
+                    parts.pop();
+                }
+                part => parts.push(part),
+            }
+        }
+        let full_path = parts.join("\\");
 
         let data = match game_file_loader.get(&full_path) {
             Ok(data) => data,
             Err(error) => {
+                // The original client's wave player gets the file from CResMgr::Get without checking that it exists
+                // (kro_c1.exe 0x90E8A0 -> 0x90E905), which reports it (0x5008E0). A file that is found but can't be
+                // decoded here (e.g. ADPCM) is no report: the original client plays it.
+                game_file_loader.report_load_failure(&full_path);
                 let message = format!("can't find audio file: {error:?}");
                 let _ = async_response_sender.send(AsyncLoadResult::Error { message, path, key });
                 return;
@@ -952,7 +1082,33 @@ fn linear_to_decibel(linear: f32) -> Decibels {
 
 #[cfg(test)]
 mod tests {
-    use crate::difference;
+    use std::time::{Duration, Instant};
+
+    use cgmath::Point3;
+
+    use crate::{AmbientKey, QueuedSoundEffectType, difference, waited_too_long};
+
+    /// A one-shot sound whose load takes longer than MAX_QUEUE_TIME_SECONDS
+    /// (or failed) leaves the queue; an ambient sound waits for its load, it
+    /// starts the cycle of a source in reach.
+    #[test]
+    fn queued_one_shot_sounds_expire() {
+        let now = Instant::now();
+        let earlier = now - Duration::from_secs(2);
+        let spatial = QueuedSoundEffectType::SpatialSound {
+            position: Point3::new(0.0, 0.0, 0.0),
+            range: 10.0,
+        };
+        let ambient = QueuedSoundEffectType::AmbientSound {
+            ambient_key: AmbientKey(0),
+        };
+
+        assert!(waited_too_long(&QueuedSoundEffectType::Sound, earlier, now));
+        assert!(waited_too_long(&spatial, earlier, now));
+        assert!(!waited_too_long(&QueuedSoundEffectType::Sound, now, now));
+        assert!(!waited_too_long(&spatial, now - Duration::from_millis(500), now));
+        assert!(!waited_too_long(&ambient, earlier, now));
+    }
 
     #[test]
     fn test_difference() {

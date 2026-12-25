@@ -1,0 +1,10 @@
+# Battlegrounds, memorial dungeon (instance), PvP counters, family and GM packets (w4-r27-bg-instance-gm).
+name = "bg_instance_gm"
+type_name = "BgInstanceGm"
+window_classes = ["BgInstance", "BgQueue", "BgReady", "BgMacro", "BgMacroConfirm"]
+network_event = true      # NetworkEvent::BgInstanceGm(BgInstanceGmEvent), handler in network.rs
+input_event = true        # InputEvent::BgInstanceGm(BgInstanceGmInput), handler in input.rs
+mcp_ops = true            # Op::BgInstanceGm(BgInstanceGmOp), tools kg_bg / kg_instance / kg_gm in mcp/tools/bg_instance_gm.rs
+packets = "bg_instance_gm" # ragnarok-packets/src/feature_packets/bg_instance_gm.rs
+takes_over_noops = ["ChangeMapCellPacket"]
+claims = ["0x00C1", "0x00C2", "0x00CD", "0x00CE", "0x0189", "0x0192", "0x0198", "0x019A", "0x019D", "0x01BA", "0x01BB", "0x01BC", "0x01BD", "0x01DF", "0x01E0", "0x01E2", "0x01E4", "0x01E6", "0x01EA", "0x01F6", "0x01F7", "0x0205", "0x020F", "0x0210", "0x0212", "0x0213", "0x0214", "0x0216", "0x0253", "0x0254", "0x02CB", "0x02CC", "0x02CD", "0x02CE", "0x02CF", "0x02DC", "0x02DD", "0x02DE", "0x02DF", "0x0842", "0x0843", "0x08D7", "0x08D8", "0x08D9", "0x08DA", "0x08DB", "0x08DF", "0x08E0", "0x08E1", "0x090A", "0x090E", "0x09CE", "0x0A0E", "0x0A6C", "0x0A56", "0x0A57", "0x0A6D", "0x0AF7", "0x0B1B"]

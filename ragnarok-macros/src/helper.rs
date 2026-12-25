@@ -163,8 +163,8 @@ pub fn byte_convertable_helper(data_struct: DataStruct) -> (TokenStream, Vec<Tok
 
                 quote!({
                     let repeat_count = #repeat_count_inner;
-                    // TODO: Add check to make sure this allocation is not too big.
-                    let mut vector = Vec::with_capacity(repeat_count as usize);
+                    // A corrupt count must not decide the allocation (upstream korangar #108).
+                    let mut vector = Vec::with_capacity((repeat_count as usize).min(4096));
 
                     for _ in 0..repeat_count {
                         vector.push(#from_implementation);
@@ -183,8 +183,8 @@ pub fn byte_convertable_helper(data_struct: DataStruct) -> (TokenStream, Vec<Tok
                     }
 
                     let repeat_count = (remaining_bytes / struct_size) as usize;
-                    // TODO: Add check to make sure this allocation is not too big.
-                    let mut vector = Vec::with_capacity(repeat_count);
+                    // A corrupt count must not decide the allocation (upstream korangar #108).
+                    let mut vector = Vec::with_capacity(repeat_count.min(4096));
 
                     for _ in 0..repeat_count {
                         vector.push(#from_implementation);
@@ -199,8 +199,8 @@ pub fn byte_convertable_helper(data_struct: DataStruct) -> (TokenStream, Vec<Tok
                 quote!({
                     let repeat_count = (#repeating_expr) as usize;
 
-                    // TODO: Add check to make sure this allocation is not too big.
-                    let mut vector = Vec::with_capacity(repeat_count);
+                    // A corrupt count must not decide the allocation (upstream korangar #108).
+                    let mut vector = Vec::with_capacity(repeat_count.min(4096));
 
                     for _ in 0..repeat_count {
                         vector.push(#from_implementation);

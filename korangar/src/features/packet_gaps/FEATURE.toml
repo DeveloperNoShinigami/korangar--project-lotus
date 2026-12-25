@@ -1,0 +1,10 @@
+# Packet gaps of the W3 matrix (w3-f15-packet-gaps): 0x00CA 0x00BC 0x018A/0x018B 0x0197 0x0BB1 0x01AB 0x01AC 0x07E1 0x01D3
+# 0x0284 0x08D2 0x0B0D. 0x021D is N/A (the exe never sends it).
+name = "packet_gaps"
+type_name = "PacketGaps"
+window_classes = []
+network_event = true      # NetworkEvent::PacketGaps(PacketGapsEvent), handler in network.rs
+input_event = false
+mcp_ops = true            # Op::PacketGaps(PacketGapsOp), tool kg_packet_gaps in mcp/tools/packet_gaps.rs
+packets = "packet_gaps"   # ragnarok-packets/src/feature_packets/packet_gaps.rs
+takes_over_noops = ["RequestStatUpResponsePacket"]

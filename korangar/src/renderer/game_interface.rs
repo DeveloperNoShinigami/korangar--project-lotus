@@ -229,7 +229,7 @@ impl GameInterfaceRenderer {
         );
     }
 
-    pub fn render_hover_text(&self, text: &str, scaling: Scaling, mouse_position: ScreenPosition) {
+    pub fn render_hover_text(&self, text: &str, color: Color, scaling: Scaling, mouse_position: ScreenPosition) {
         let offset = ScreenPosition {
             left: 15.0 * scaling.get_factor(),
             top: 15.0 * scaling.get_factor(),
@@ -238,7 +238,7 @@ impl GameInterfaceRenderer {
         self.render_text(
             text,
             mouse_position + offset,
-            Color::WHITE,
+            color,
             FontSize(16.0),
             AlignHorizontal::Center,
         );
@@ -256,6 +256,24 @@ impl GameInterfaceRenderer {
         };
 
         self.render_rectangle(position - bar_offset, bar_size, color);
+    }
+
+    /// Speech balloon of the original client (`UITransBalloonText`, exe 0x525890 size / 0x52E9F0 draw): lines of at
+    /// most 35 characters, white text with a black 1 px shadow at (6, 4 + 16 * line), box `widest + 12` x
+    /// `4 + 16 * lines`, a rounded 0x5C5C5C frame (0xA8E0A0) and the translucent dark inside measured on the
+    /// captures (gaps-17, social-12: inside = 0.45 * ground + 12). `bottom_center` is the balloon's bottom middle;
+    /// the box is kept 3 px inside the screen. `font` is the `ZC_FONT` id of the speaker.
+    pub fn render_speech_balloon(&self, text: &str, bottom_center: ScreenPosition, font: u16, scale: f32) {
+        let (width, height) = balloon_size(text, font);
+        let left = (bottom_center.left / scale - width / 2.0).floor().clamp(3.0, (self.window_size.width / scale - width - 3.0).max(3.0));
+        let top = (bottom_center.top / scale - height).floor().clamp(3.0, (self.window_size.height / scale - height - 3.0).max(3.0));
+        balloon_rects(text, font, |x: f32, y: f32, w: f32, h: f32, color: Color| {
+            self.render_rectangle(
+                ScreenPosition { left: (left + x) * scale, top: (top + y) * scale },
+                ScreenSize { width: w * scale, height: h * scale },
+                color,
+            )
+        });
     }
 
     pub fn render_rectangle(&self, position: ScreenPosition, size: ScreenSize, color: Color) {
@@ -341,6 +359,69 @@ impl MarkerRenderer for GameInterfaceRenderer {
                 texture_size: Vector2::new(1.0, 1.0),
                 texture: texture.clone(),
             });
+        }
+    }
+}
+
+/// Size of a `UITransBalloonText` box (0x525890): lines of at most 35 characters, `widest + 12` x `4 + 16 * lines`.
+pub fn balloon_size(text: &str, font: u16) -> (f32, f32) {
+    use crate::interface::skin::bitmap_font::balloon_glyph;
+
+    let characters: Vec<char> = text.chars().collect();
+    let lines: Vec<&[char]> = characters.chunks(35).collect();
+    let line_width = |line: &[char]| line.iter().filter_map(|ch| balloon_glyph(*ch, font)).map(|g| f32::from(g.advance)).sum::<f32>();
+    let width = lines.iter().map(|line| line_width(line)).fold(0.0, f32::max) + 12.0;
+    (width, 4.0 + 16.0 * lines.len() as f32)
+}
+
+/// The `UITransBalloonText` draw 0x52E9F0 (speech balloons and the UIBitmapButton tooltip 0x661830) as rectangles in
+/// box units: the translucent inside, the rounded 0x5C5C5C frame 0xA8E0A0 and white text with a black 1 px shadow.
+pub fn balloon_rects(text: &str, font: u16, mut rect: impl FnMut(f32, f32, f32, f32, Color)) {
+    use crate::interface::skin::bitmap_font::balloon_glyph;
+
+    let (width, height) = balloon_size(text, font);
+    let characters: Vec<char> = text.chars().collect();
+    let lines: Vec<&[char]> = characters.chunks(35).collect();
+    // Inside, then the frame: corners cut by one pixel step (rows 0/1/2 and mirrored).
+    let inside = Color::rgba_u8(21, 21, 21, 140);
+    rect(3.0, 1.0, width - 6.0, 1.0, inside);
+    rect(2.0, 2.0, width - 4.0, 1.0, inside);
+    rect(1.0, 3.0, width - 2.0, height - 6.0, inside);
+    rect(2.0, height - 3.0, width - 4.0, 1.0, inside);
+    rect(3.0, height - 2.0, width - 6.0, 1.0, inside);
+    let frame = Color::rgb_u8(0x5C, 0x5C, 0x5C);
+    rect(3.0, 0.0, width - 6.0, 1.0, frame);
+    rect(3.0, height - 1.0, width - 6.0, 1.0, frame);
+    rect(0.0, 3.0, 1.0, height - 6.0, frame);
+    rect(width - 1.0, 3.0, 1.0, height - 6.0, frame);
+    for (x, y) in [(1.0, 1.0), (2.0, 1.0), (1.0, 2.0)] {
+        rect(x, y, 1.0, 1.0, frame);
+        rect(width - 1.0 - x, y, 1.0, 1.0, frame);
+        rect(x, height - 1.0 - y, 1.0, 1.0, frame);
+        rect(width - 1.0 - x, height - 1.0 - y, 1.0, 1.0, frame);
+    }
+
+    for (index, line) in lines.iter().enumerate() {
+        for (offset, color) in [(1.0, Color::BLACK), (0.0, Color::WHITE)] {
+            let mut x = 6.0 + offset;
+            let y = 4.0 + 16.0 * index as f32 + offset;
+            for glyph in line.iter().filter_map(|ch| balloon_glyph(*ch, font)) {
+                for (row, bits) in glyph.rows.iter().copied().enumerate() {
+                    let mut column = 0;
+                    while column < 16 {
+                        if bits & (1 << column) == 0 {
+                            column += 1;
+                            continue;
+                        }
+                        let start = column;
+                        while column < 16 && bits & (1 << column) != 0 {
+                            column += 1;
+                        }
+                        rect(x + start as f32, y + row as f32, (column - start) as f32, 1.0, color);
+                    }
+                }
+                x += f32::from(glyph.advance);
+            }
         }
     }
 }

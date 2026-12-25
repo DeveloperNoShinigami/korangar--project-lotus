@@ -109,7 +109,20 @@ impl<K: SimpleKey + Ord + Hash, O: Insertable> KDTree<K, O> {
     /// Constructs a new KD-tree from a slice of key-object pairs.
     ///
     /// This method is using a O(N log N) construction algorithm.
+    ///
+    /// Objects whose bounding box is not finite or inverted (min > max) are
+    /// left out: map data can hold a model with a NaN transform or a light
+    /// with a NaN position or a negative range, and such a box breaks the
+    /// construction. The original client draws no such model and keeps no map
+    /// light source at all (kro_c1.exe 0xA0A003).
     pub fn from_objects(insertable_objects: &[(K, O)]) -> KDTree<K, O> {
+        let insertable_objects: Vec<(K, AABB, O)> = insertable_objects
+            .iter()
+            .copied()
+            .map(|(key, object)| (key, object.bounding_box(), object))
+            .filter(|(_, bounding_box, _)| is_valid_box(bounding_box))
+            .collect();
+
         if insertable_objects.is_empty() {
             return KDTree {
                 nodes: Vec::new(),
@@ -122,10 +135,9 @@ impl<K: SimpleKey + Ord + Hash, O: Insertable> KDTree<K, O> {
         let mut events = Vec::with_capacity(insertable_objects.len() * 6);
         let mut root_boundary = AABB::uninitialized();
 
-        for (key, object) in insertable_objects.iter().copied() {
+        for (key, bounding_box, object) in insertable_objects.iter().copied() {
             objects.insert(key, object);
 
-            let bounding_box = object.bounding_box();
             root_boundary = root_boundary.merge(&bounding_box);
 
             events.extend(Event::create_events(key, &bounding_box));
@@ -539,14 +551,83 @@ impl<K: Copy> PartialEq for Event<K> {
 
 impl<K: Copy> Eq for Event<K> {}
 
+/// A box the tree can hold: every coordinate finite and min <= max on every axis.
+fn is_valid_box(bounding_box: &AABB) -> bool {
+    let (min, max) = (bounding_box.min(), bounding_box.max());
+    [min.x, min.y, min.z, max.x, max.y, max.z].iter().all(|value| value.is_finite())
+        && min.x <= max.x
+        && min.y <= max.y
+        && min.z <= max.z
+}
+
 #[cfg(test)]
 mod tests {
     use cgmath::Point3;
     use korangar_container::create_simple_key;
 
-    use crate::{AABB, KDTree};
+    use crate::{AABB, KDTree, Query, Sphere};
 
     create_simple_key!(TestKey);
+
+    /// Matches every node and object, so a query returns every key the tree holds.
+    struct Everything;
+
+    impl<O> Query<O> for Everything {
+        fn intersects_aabb(&self, _: &AABB) -> bool {
+            true
+        }
+
+        fn intersects_object(&self, _: &O) -> bool {
+            true
+        }
+    }
+
+    fn all_keys<O: crate::Insertable>(kdtree: &KDTree<TestKey, O>) -> Vec<TestKey> {
+        let mut result = Vec::new();
+        kdtree.query(&Everything, &mut result);
+        result
+    }
+
+    /// Crafted RSW light sources (mod data): a NaN position, a negative range and an infinite range next to a normal
+    /// light. Their boxes are not finite or inverted (min > max) and used to break the build ("attempt to subtract with
+    /// overflow" in `partition`). The original client keeps no RSW light source at all (kro_c1.exe 0xA0A003).
+    #[test]
+    fn lights_with_a_broken_box_are_left_out() {
+        let lights = vec![
+            (TestKey(1), Sphere::new(Point3::new(0.0, 0.0, 0.0), 1.0)),
+            (TestKey(2), Sphere::new(Point3::new(f32::NAN, 0.0, 0.0), 1.0)),
+            (TestKey(3), Sphere::new(Point3::new(5.0, 5.0, 5.0), -2.0)),
+            (TestKey(4), Sphere::new(Point3::new(3.0, 3.0, 3.0), f32::INFINITY)),
+        ];
+
+        let kdtree = KDTree::from_objects(&lights);
+
+        assert_eq!(all_keys(&kdtree), vec![TestKey(1)]);
+        assert_eq!(kdtree.root_boundary().min(), Point3::new(-1.0, -1.0, -1.0));
+    }
+
+    /// Crafted RSW model boxes: the inverted box of a model with a NaN transform (1@slug, jor_back5, jor_twice in the
+    /// original data) and a NaN box. Only the valid box is kept.
+    #[test]
+    fn model_boxes_that_are_inverted_or_not_finite_are_left_out() {
+        let boxes = vec![
+            (TestKey(1), AABB::new(Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0))),
+            (TestKey(2), AABB::uninitialized()),
+            (TestKey(3), AABB::new(Point3::new(f32::NAN, 0.0, 0.0), Point3::new(f32::NAN, 1.0, 1.0))),
+        ];
+
+        let kdtree = KDTree::from_objects(&boxes);
+
+        assert_eq!(all_keys(&kdtree), vec![TestKey(1)]);
+    }
+
+    /// Only broken objects: the tree is empty.
+    #[test]
+    fn a_tree_of_only_broken_objects_is_empty() {
+        let kdtree = KDTree::from_objects(&[(TestKey(1), AABB::uninitialized())]);
+
+        assert!(all_keys(&kdtree).is_empty());
+    }
 
     #[test]
     fn test_kdtree_query() {

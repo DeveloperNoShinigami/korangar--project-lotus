@@ -1,0 +1,11 @@
+# Party (R10, w3-r10-party): party window, create / invite / accept / leave / kick, HP bars, share options, party chat,
+# party booking (0x0802 .. 0x080B) and the Adventurer's Agency (0x0AE6 / 0x0AE7 / 0x0AF8 / 0x0AFA).
+name = "party"
+type_name = "Party"
+window_classes = ["Party", "PartySetup", "PartyInvite", "PartyAccept", "PartyConfirm", "PartyMenu", "PartyBookingList", "PartyRecruit", "PartyBooking", "PartyBookingEdit", "PartyBookingHelp", "PartyAgency", "PartyRegister", "PartyApply", "PartyJoinRequest"]
+network_event = true      # NetworkEvent::Party(PartyEvent), handler in network.rs
+input_event = true        # InputEvent::Party(PartyInput), handler in input.rs
+mcp_ops = true            # Op::Party(PartyOp), tool kg_party in mcp/tools/party.rs
+packets = "party"
+claims = ["0x00FA","0x0100","0x0103","0x0105","0x0107","0x0108","0x0109","0x01E8","0x02C4","0x02C5","0x02C6","0x02C7","0x02C8","0x02C9","0x07D7","0x07D8","0x07DA","0x07FC","0x0AB2","0x0ABD","0x0B67","0x080E","0x0AE4","0x0AE5","0x0802","0x0803","0x0804","0x0805","0x0806","0x0807","0x0808","0x0809","0x080A","0x080B","0x0AE6","0x0AE7","0x0AF8","0x0AFA"]
+takes_over_noops = ["PartyInvitePacket","PartyMemberHealthPacket","PartyMemberInfoPacket","UpdatePartyInvitationStatePacket"]

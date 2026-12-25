@@ -414,10 +414,45 @@ where
             });
         } else if !character.is_control() {
             state.update_value_with(self.path, move |current_text| {
-                if current_text.len() < INPUT_LENGTH {
+                if let Some(character) = fit_character(current_text, character, INPUT_LENGTH) {
                     current_text.push(character);
                 }
             });
         }
+    }
+}
+
+/// The bytes of `character` in CP949, the code page the original client counts edit limits in: one for ASCII, two
+/// for everything else (a lead and a trail byte).
+fn cp949_len(character: char) -> usize {
+    if character.is_ascii() { 1 } else { 2 }
+}
+
+/// What a typed `character` adds to `text` in an edit of `limit` CP949 bytes (UIEditCtrl 0x537CC0): the character
+/// when it fits; a two-byte character with one byte left is cut off and that byte padded with ' ' (0x537DB4); nothing
+/// when the edit is full.
+fn fit_character(text: &str, character: char, limit: usize) -> Option<char> {
+    let used: usize = text.chars().map(cp949_len).sum();
+    match used + cp949_len(character) <= limit {
+        true => Some(character),
+        false => (used < limit).then_some(' '),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_character;
+
+    #[test]
+    fn limits_count_cp949_bytes() {
+        assert_eq!(fit_character("ab", 'c', 3), Some('c'));
+        assert_eq!(fit_character("abc", 'd', 3), None);
+        // Hangul is two bytes: 36 bytes hold 18 of them.
+        let eighteen = "\u{AC00}".repeat(18);
+        assert_eq!(fit_character(&"\u{AC00}".repeat(17), '\u{AC00}', 36), Some('\u{AC00}'));
+        assert_eq!(fit_character(&eighteen, '\u{AC00}', 36), None);
+        assert_eq!(fit_character(&eighteen, 'a', 36), None);
+        // One byte left: the two-byte character becomes a space.
+        assert_eq!(fit_character("a", '\u{AC00}', 2), Some(' '));
     }
 }

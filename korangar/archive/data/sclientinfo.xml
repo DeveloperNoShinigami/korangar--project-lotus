@@ -5,6 +5,21 @@
     <servertype>sakray</servertype>
     <readfolder />
     <connection>
+        <display>Local rAthena</display>
+        <desc>Ragnarok Online</desc>
+        <balloon>Local development server</balloon>
+        <address>127.0.0.1</address>
+        <port>6900</port>
+        <version>20</version>
+        <langtype>1</langtype>
+        <packet_version>20220406</packet_version>
+        <yellow />
+        <aid />
+        <loading>
+            <image>loading00.jpg</image>
+        </loading>
+    </connection>
+    <connection>
         <display>Korangar</display>
         <desc>Ragnarok Online</desc>
         <balloon>Sakray Server</balloon>

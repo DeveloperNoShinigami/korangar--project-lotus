@@ -1,3 +1,4 @@
+pub mod client;
 pub mod folder;
 pub mod native;
 pub mod seven_zip;

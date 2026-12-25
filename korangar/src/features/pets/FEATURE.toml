@@ -1,0 +1,10 @@
+# Pets (w4-r19-pets): taming, egg list, pet info window, feed / perform / return menu, emotion, evolution result.
+name = "pets"
+type_name = "Pets"
+window_classes = ["PetInfo", "PetFeedConfirm"]
+network_event = true      # NetworkEvent::Pets(PetsEvent), handler in network.rs
+input_event = true        # InputEvent::Pets(PetsInput), handler in input.rs
+mcp_ops = true            # Op::Pets(PetsOp), tool in mcp/tools/pets.rs
+packets = "pets"          # ragnarok-packets/src/feature_packets/pets.rs
+# S2C 0x019E 0x01A0 0x01A2 0x01A3 0x01A4 0x01A6 0x01AA 0x09FC; C2S 0x019F 0x01A1 0x01A5 0x01A7 0x01A9 0x09FB.
+takes_over_noops = []

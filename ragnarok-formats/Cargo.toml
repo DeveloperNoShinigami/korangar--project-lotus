@@ -10,5 +10,8 @@ rust-state = { workspace = true, optional = true }
 korangar-interface = { workspace = true, optional = true }
 ragnarok-bytes = { workspace = true, features = ["derive", "cgmath"] }
 
+[dev-dependencies]
+flate2 = { workspace = true, features = ["zlib-rs"] }
+
 [features]
 interface = ["korangar-interface", "rust-state"]

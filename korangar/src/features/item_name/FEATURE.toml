@@ -1,0 +1,11 @@
+# Item names (shared slice, w3-r12-trade for trade, needed by w3-r13-storage): the 0x5802B0 name composer, the 0x92D4A0
+# colour, the card table 0x115C604 and the creator name cache (0x0369 / 0x0194).
+name = "item_name"
+type_name = "ItemName"
+window_classes = []
+network_event = true      # NetworkEvent::ItemName(ItemNameEvent), handler in network.rs
+input_event = false
+mcp_ops = false
+packets = "item_name"     # ragnarok-packets/src/feature_packets/item_name.rs
+# C2S 0x0369; S2C 0x0194.
+takes_over_noops = []

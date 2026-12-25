@@ -1,30 +1,44 @@
+pub mod cart;
+pub mod equipment_folder;
+pub mod exe_table;
+pub mod facing;
+mod granny;
+mod look;
+mod player_traits;
+
 use std::string::String;
 use std::sync::Arc;
 
 use arrayvec::ArrayVec;
-use cgmath::{EuclideanSpace, Point3, Vector2, VectorSpace};
+use cgmath::{EuclideanSpace, Point3, VectorSpace};
+#[cfg(feature = "debug")]
+use cgmath::Vector2;
 use korangar_audio::{AudioEngine, SoundEffectKey};
 #[cfg(feature = "debug")]
 use korangar_debug::logging::Colorize;
 use korangar_interface::element::StateElement;
 use korangar_interface::window::{StateWindow, Window};
-use korangar_networking::EntityData;
+use korangar_networking::{EntityData, EntityLookData};
 use ragnarok_packets::{
-    AccountId, CharacterInformation, ClientTick, Direction, DisappearanceReason, EntityId, JobId, Sex, StatType, TilePosition,
+    AccountId, CharacterInformation, ClientTick, DisappearanceReason, EntityId, JobId, Sex, StatType, TilePosition,
     WorldPosition,
 };
 use rust_state::{Path, RustState, VecItem};
 #[cfg(feature = "debug")]
 use smallvec::smallvec_inline;
 #[cfg(feature = "debug")]
-use wgpu::{BufferUsages, Device, Queue};
+use wgpu::BufferUsages;
+use wgpu::{Device, Queue};
 
+use self::granny::GrannyActor;
+pub use self::look::*;
+pub use self::player_traits::*;
 #[cfg(feature = "debug")]
 use crate::graphics::reduce_vertices;
 #[cfg(feature = "debug")]
 use crate::graphics::{BindlessSupport, DebugRectangleInstruction};
-use crate::graphics::{EntityInstruction, ScreenPosition, ScreenSize};
-use crate::loaders::GameFileLoader;
+use crate::graphics::{EntityInstruction, ModelBatch, ModelInstruction, ScreenPosition, ScreenSize};
+use crate::loaders::{GameFileLoader, GrannyModel};
 #[cfg(feature = "debug")]
 use crate::loaders::{GAT_TILE_SIZE, split_mesh_by_texture};
 use crate::renderer::GameInterfaceRenderer;
@@ -41,8 +55,6 @@ use crate::world::{MarkerIdentifier, SubMesh};
 #[cfg(feature = "debug")]
 use crate::{Buffer, Color, ModelVertex};
 
-const MALE_HAIR_LOOKUP: &[usize] = &[2, 2, 1, 7, 5, 4, 3, 6, 8, 9, 10, 12, 11];
-const FEMALE_HAIR_LOOKUP: &[usize] = &[2, 2, 4, 7, 1, 5, 3, 6, 12, 10, 9, 11, 8];
 const SOUND_COOLDOWN_DURATION: u32 = 200;
 const SPATIAL_SOUND_RANGE: f32 = 250.0;
 const FADE_IN_DURATION_MS: u32 = 500;
@@ -101,23 +113,21 @@ pub struct Step {
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum EntityType {
+    /// No body (CNpc 0x82B4E0): the box-only job 111 keeps a pick box; the no-body jobs are not kept at all.
     Hidden,
     Monster,
     Npc,
     Player,
     Warp,
+    /// Neither NPC, monster nor player to the exe (homunculi, mercenaries): no talk, no attack.
+    Other,
 }
 
-impl From<JobId> for EntityType {
-    fn from(job_id: JobId) -> Self {
-        match job_id.0 {
-            45 => EntityType::Warp,
-            111 => EntityType::Hidden,
-            0..=44 | 4000..=5999 => EntityType::Player,
-            46..=999 | 10000..=19999 => EntityType::Npc,
-            1000..=3999 | 20000..=29999 => EntityType::Monster,
-            _ => EntityType::Npc,
-        }
+impl EntityType {
+    /// The body the exe builds for an actor from its job and the object type of the appear packet; what the mouse does
+    /// with it is [`Entity::pick`].
+    pub fn new(job_id: JobId, object_type: u8) -> Self {
+        exe_table::table().entity_type(job_id, object_type)
     }
 }
 
@@ -158,9 +168,13 @@ pub struct Common {
     pub health_points: usize,
     pub maximum_health_points: usize,
     pub movement_speed: usize,
-    pub direction: Direction,
+    /// Rotation in degrees as the exe keeps it (`[actor+0x4C]`, 0 south, 90 east), see [`facing`].
+    pub rotation: f32,
     pub head_direction: usize,
     pub sex: Sex,
+    /// Equipment view ids, palettes and option bits of the entity (R2).
+    #[hidden_element]
+    pub look: EntityLookData,
 
     #[hidden_element]
     pub entity_type: EntityType,
@@ -178,199 +192,86 @@ pub struct Common {
     sound_state: SoundState,
     #[hidden_element]
     fade_state: FadeState,
+    /// A `.gr2` job (`C3dGrannyGameActor`, factory `0x7778F9`).
+    #[hidden_element]
+    granny: Option<GrannyActor>,
+    /// The job sprite name is a `.gr2` (`0x7778F9`), loaded or not.
+    #[hidden_element]
+    granny_job: bool,
 }
 
-#[cfg_attr(feature = "debug", korangar_debug::profile)]
-#[allow(clippy::invisible_characters)]
-fn get_sprite_path_for_player_job(job_id: JobId) -> &'static str {
-    match job_id.0 {
-        0 => "초보자",             // NOVICE
-        1 => "검사",               // SWORDMAN
-        2 => "마법사",             // MAGICIAN
-        3 => "궁수",               // ARCHER
-        4 => "성직자",             // ACOLYTE
-        5 => "상인",               // MERCHANT
-        6 => "도둑",               // THIEF
-        7 => "기사",               // KNIGHT
-        8 => "성투사",             // PRIEST
-        9 => "위저드",             // WIZARD
-        10 => "제철공",            // BLACKSMITH
-        11 => "헌터",              // HUNTER
-        12 => "어세신",            // ASSASSIN
-        13 => "페코페코_기사",     // KNIGHT2
-        14 => "크루세이더",        // CRUSADER
-        15 => "몽크",              // MONK
-        16 => "세이지",            // SAGE
-        17 => "로그",              // ROGUE
-        18 => "연금술사",          // ALCHEMIST
-        19 => "바드",              // BARD
-        20 => "무희",              // DANCER
-        23 => "슈퍼노비스",        // SUPERNOVICE
-        24 => "건너",              // GUNSLINGER
-        25 => "닌자",              // NINJA
-        4001 => "초보자",          // NOVICE_H
-        4002 => "검사",            // SWORDMAN_H
-        4003 => "마법사",          // MAGICIAN_H
-        4004 => "궁수",            // ARCHER_H
-        4005 => "성직자",          // ACOLYTE_H
-        4006 => "상인",            // MERCHANT_H
-        4007 => "도둑",            // THIEF_H
-        4008 => "로드나이트",      // KNIGHT_H
-        4009 => "하이프리",        // PRIEST_H
-        4010 => "하이위저드",      // WIZARD_H
-        4011 => "화이트스미스",    // BLACKSMITH_H
-        4012 => "스나이퍼",        // HUNTER_H
-        4013 => "어쌔신크로스",    // ASSASSIN_H
-        4014 => "엔대운",          // CHICKEN_H
-        4015 => "팔라딘",          // CRUSADER_H
-        4016 => "챔피온",          // MONK_H
-        4017 => "프로페서",        // SAGE_H
-        4018 => "스토커",          // ROGUE_H
-        4019 => "크리에이터",      // ALCHEMIST_H
-        4020 => "클라운",          // BARD_H
-        4021 => "집시",            // DANCER_H
-        4023 => "초보자",          // NOVICE_B
-        4024 => "검사",            // SWORDMAN_B
-        4025 => "마법사",          // MAGICIAN_B
-        4026 => "궁수",            // ARCHER_B
-        4027 => "성직자",          // ACOLYTE_B
-        4028 => "상인",            // MERCHANT_B
-        4029 => "도둑",            // THIEF_B
-        4030 => "기사",            // KNIGHT_B
-        4031 => "성투사",          // PRIEST_B
-        4032 => "위저드",          // WIZARD_B
-        4033 => "제철공",          // BLACKSMITH_B
-        4034 => "헌터",            // HUNTER_B
-        4035 => "어세신",          // ASSASSIN_B
-        4037 => "크루세이더",      // CRUSADER_B
-        4038 => "몽크",            // MONK_B
-        4039 => "세이지",          // SAGE_B
-        4040 => "로그",            // ROGUE_B
-        4041 => "연금술사",        // ALCHEMIST_B
-        4042 => "바드",            // BARD_B
-        4043 => "무희",            // DANCER_B
-        4045 => "슈퍼노비스",      // SUPERNOVICE_B
-        4054 => "룬나이트",        // RUNE_KNIGHT
-        4055 => "워록",            // WARLOCK
-        4056 => "레인져",          // RANGER
-        4057 => "아크비숍",        // ARCH_BISHOP
-        4058 => "미케닉",          // MECHANIC
-        4059 => "길로틴크로스",    // GUILLOTINE_CROSS
-        4066 => "가드",            // ROYAL_GUARD
-        4067 => "소서러",          // SORCERER
-        4068 => "민스트럴",        // MINSTREL
-        4069 => "원더러",          // WANDERER
-        4070 => "슈라",            // SURA
-        4071 => "제네릭",          // GENETIC
-        4072 => "쉐도우체이서",    // SHADOW_CHASER
-        4060 => "룬나이트",        // RUNE_KNIGHT_H
-        4061 => "워록",            // WARLOCK_H
-        4062 => "레인져",          // RANGER_H
-        4063 => "아크비숍",        // ARCH_BISHOP_H
-        4064 => "미케닉",          // MECHANIC_H
-        4065 => "길로틴크로스",    // GUILLOTINE_CROSS_H
-        4073 => "가드",            // ROYAL_GUARD_H
-        4074 => "소서러",          // SORCERER_H
-        4075 => "민스트럴",        // MINSTREL_H
-        4076 => "원더러",          // WANDERER_H
-        4077 => "슈라",            // SURA_H
-        4078 => "제네릭",          // GENETIC_H
-        4079 => "쉐도우체이서",    // SHADOW_CHASER_H
-        4096 => "룬나이트",        // RUNE_KNIGHT_B
-        4097 => "워록",            // WARLOCK_B
-        4098 => "레인져",          // RANGER_B
-        4099 => "아크비숍",        // ARCHBISHOP_B
-        4100 => "미케닉",          // MECHANIC_B
-        4101 => "길로틴크로스",    // GUILLOTINE_CROSS_B
-        4102 => "가드",            // ROYAL_GUARD_B
-        4103 => "소서러",          // SORCERER_B
-        4104 => "민스트럴",        // MINSTREL_B
-        4105 => "원더러",          // WANDERER_B
-        4106 => "슈라",            // SURA_B
-        4107 => "제네릭",          // GENETIC_B
-        4108 => "쉐도우체이서",    // SHADOW_CHASER_B
-        4046 => "태권소년",        // TAEKWON
-        4047 => "권성",            // STAR
-        4049 => "소울링커",        // LINKER
-        4190 => "슈퍼노비스",      // SUPERNOVICE2
-        4191 => "슈퍼노비스",      // SUPERNOVICE2_B
-        4211 => "KAGEROU",         // KAGEROU
-        4212 => "OBORO",           // OBORO
-        4215 => "REBELLION",       // REBELLION
-        4222 => "닌자",            // NINJA_B
-        4223 => "KAGEROU",         // KAGEROU_B
-        4224 => "OBORO",           // OBORO_B
-        4225 => "태권소년",        // TAEKWON_B
-        4226 => "권성",            // STAR_B
-        4227 => "소울링커",        // LINKER_B
-        4228 => "건너",            // GUNSLINGER_B
-        4229 => "REBELLION",       // REBELLION_B
-        4239 => "성제",            // STAR EMPEROR
-        4240 => "소울리퍼",        // SOUL REAPER
-        4241 => "성제",            // STAR_EMPEROR_B
-        4242 => "소울리퍼",        // SOUL_REAPER_B
-        4252 => "DRAGON_KNIGHT",   // DRAGON KNIGHT
-        4253 => "MEISTER",         // MEISTER
-        4254 => "SHADOW_CROSS",    // SHADOW CROSS
-        4255 => "ARCH_MAGE",       // ARCH MAGE
-        4256 => "CARDINAL",        // CARDINAL
-        4257 => "WINDHAWK",        // WINDHAWK
-        4258 => "IMPERIAL_GUARD",  // IMPERIAL GUARD
-        4259 => "BIOLO",           // BIOLO
-        4260 => "ABYSS_CHASER",    // ABYSS CHASER
-        4261 => "ELEMETAL_MASTER", // ELEMENTAL MASTER
-        4262 => "INQUISITOR",      // INQUISITOR
-        4263 => "TROUBADOUR",      // TROUBADOUR
-        4264 => "TROUVERE",        // TROUVERE
-        4302 => "SKY_EMPEROR",     // SKY EMPEROR
-        4303 => "SOUL_ASCETIC",    // SOUL ASCETIC
-        4304 => "SHINKIRO",        // SHINKIRO
-        4305 => "SHIRANUI",        // SHIRANUI
-        4306 => "NIGHT_WATCH",     // NIGHT WATCH
-        4307 => "HYPER_NOVICE",    // HYPER NOVICE
-        _ => "초보자",             // NOVICE,
-    }
+fn is_granny_job(library: &Library, job_id: JobId) -> bool {
+    library.get::<JobIdentity>(job_id).to_string().to_ascii_lowercase().contains(".gr2")
 }
 
-fn get_entity_part_files(library: &Library, entity_type: EntityType, job_id: JobId, sex: Sex, head: Option<usize>) -> Vec<String> {
-    let sex_sprite_path = match sex == Sex::Female {
-        true => "여",
-        false => "남",
-    };
-
-    fn player_body_path(sex_sprite_path: &str, job_id: JobId) -> String {
-        format!(
-            "인간족\\몸통\\{}\\{}_{}",
-            sex_sprite_path,
-            get_sprite_path_for_player_job(job_id),
-            sex_sprite_path
-        )
-    }
-
-    fn player_head_path(sex_sprite_path: &str, head_id: usize) -> String {
-        format!("인간족\\머리통\\{}\\{}_{}", sex_sprite_path, head_id, sex_sprite_path)
-    }
-
-    let head_id = match (sex, head) {
-        (Sex::Male, Some(head)) if (0..MALE_HAIR_LOOKUP.len()).contains(&head) => MALE_HAIR_LOOKUP[head],
-        (Sex::Male, Some(head)) => head,
-        (Sex::Female, Some(head)) if (0..FEMALE_HAIR_LOOKUP.len()).contains(&head) => FEMALE_HAIR_LOOKUP[head],
-        (Sex::Female, Some(head)) => head,
-        _ => 1,
-    };
-
+fn get_entity_part_files(library: &Library, entity_type: EntityType, job_id: JobId, sex: Sex, look: &EntityLookData) -> Vec<String> {
     match entity_type {
-        EntityType::Player => vec![
-            player_body_path(sex_sprite_path, job_id),
-            player_head_path(sex_sprite_path, head_id),
-        ],
-        EntityType::Npc => vec![format!("npc\\{}", library.get::<JobIdentity>(job_id).to_string())],
-        EntityType::Monster => vec![format!("몬스터\\{}", library.get::<JobIdentity>(job_id).to_string())],
-        EntityType::Warp | EntityType::Hidden => vec![format!("npc\\{}", library.get::<JobIdentity>(job_id).to_string())], // TODO: change
+        EntityType::Player => player_part_files(library, job_id, sex, look),
+        _ => vec![format!(
+            "{}\\{}",
+            exe_table::table().sprite_folder(job_id),
+            library.get::<JobIdentity>(job_id).to_string()
+        )],
     }
 }
 
 impl Common {
+    /// Texture selected by the actual live world frame (no independent reload).
+    #[cfg(feature = "mcp")]
+    pub fn head_render(&self, camera: &dyn Camera) -> Option<(Arc<crate::graphics::Texture>, serde_json::Value)> {
+        let animation = self.animation_data.as_ref()?;
+        let head = animation.loaded_parts.iter().position(|part| part.starts_with("Head|"))?;
+        let frame = animation.get_frame(&self.animation_state, self.sprite_direction(camera));
+        let part = frame.frame_parts.iter().find(|part| part.animation_index == head)?;
+        let texture = animation.animation_pair[head].sprites.textures.get(part.sprite_number)?.clone();
+        let size = texture.get_size();
+        let metadata = serde_json::json!({
+            "file": animation.loaded_parts[head], "sprite_number": part.sprite_number,
+            "width": size.width, "height": size.height, "texture_id": texture.get_id(),
+            "probe_x": 16, "probe_y": 16,
+        });
+        Some((texture, metadata))
+    }
+
+    /// Camera-relative ACT action, motion and rendered placement of the
+    /// player's falcon.
+    #[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+    pub fn falcon_state(&self, camera: &dyn Camera) -> Option<crate::world::FalconState> {
+        self.animation_data
+            .as_ref()?
+            .falcon_state(&self.animation_state, self.sprite_direction(camera))
+    }
+
+    /// Roles of the parts in the frame drawn now, back to front (dev interface; w3-f2-attack-look).
+    #[cfg(feature = "mcp")]
+    pub fn drawn_parts(&self, camera: &dyn Camera) -> Vec<String> {
+        let Some(animation) = self.animation_data.as_ref() else {
+            return Vec::new();
+        };
+        let mut roles: Vec<String> = Vec::new();
+        for part in &animation.get_frame(&self.animation_state, self.sprite_direction(camera)).frame_parts {
+            let role = animation.loaded_parts.get(part.animation_index).and_then(|part| part.split_once('|'));
+            if let Some((role, _)) = role
+                && roles.last().map(String::as_str) != Some(role)
+            {
+                roles.push(role.to_string());
+            }
+        }
+        roles
+    }
+
+    /// The ACT direction the body is drawn with (0x74A760): from the rotation, the camera longitude and, for the
+    /// bucket rule, the job and the current action.
+    pub fn sprite_direction(&self, camera: &dyn Camera) -> usize {
+        let centred = facing::centred(self.job_id.0 as u32, self.action() * 8);
+        facing::sprite_direction(camera.longitude(), self.rotation, centred)
+    }
+
+    /// The ACT action being played (stand 0, walk 1, ..., attack 5 / 10 / 11, cast 12 for players).
+    pub fn action(&self) -> usize {
+        self.animation_state.action_base(self.entity_type)
+    }
+
     pub fn new(
         library: &Library,
         entity_data: &EntityData,
@@ -381,7 +282,9 @@ impl Common {
         let entity_id = entity_data.entity_id;
         let job_id = entity_data.job_id;
         let head_direction = entity_data.head_direction;
-        let direction = entity_data.position.direction;
+        // The appear packets carry the server direction; the packet reader turned it into the ACT direction (12 - d).
+        let server_direction = (12 - u16::from(entity_data.position.direction)) as u8 & 7;
+        let rotation = facing::server_rotation(server_direction);
 
         let movement_speed = entity_data.movement_speed as usize;
         let health_points = entity_data.health_points as usize;
@@ -389,7 +292,7 @@ impl Common {
         let sex = entity_data.sex;
 
         let active_movement = None;
-        let entity_type = job_id.into();
+        let entity_type = EntityType::new(job_id, entity_data.look.object_type);
 
         let details = ResourceState::Unavailable;
         let animation_state = AnimationState::new(entity_type, client_tick);
@@ -403,9 +306,10 @@ impl Common {
             world_position,
             entity_id,
             job_id,
-            direction,
+            rotation,
             head_direction,
             sex,
+            look: entity_data.look,
             active_movement,
             entity_type,
             movement_speed,
@@ -418,18 +322,49 @@ impl Common {
             sound_state: SoundState::default(),
             fade_state: FadeState::new(FADE_IN_DURATION_MS, client_tick),
             scale,
+            granny: None,
+            granny_job: is_granny_job(library, job_id),
         }
     }
 
     pub fn get_entity_part_files(&self, library: &Library) -> Vec<String> {
-        get_entity_part_files(library, self.entity_type, self.job_id, self.sex, None)
+        get_entity_part_files(library, self.entity_type, self.job_id, self.sex, &self.look)
     }
 
+    /// Option bits (peco mount, ...) of the entity. The caller reloads the
+    /// animation with `get_entity_part_files`.
     pub fn is_dead(&self) -> bool {
         self.animation_state.is_dead()
     }
 
+    /// `V_MOTION` of the companion AI ([actor+0x70], the `SetState` value 0x75FDB0): MOTION_STAND 0, MOVE 1, ATTACK 2, DEAD 3,
+    /// hurt 4, pickup 5, sit 6, skill 7. (The writers of 4 and of MOTION_ATTACK2 9 are computed values in the exe: unproven.)
+    pub fn ai_motion(&self) -> i32 {
+        let state = &self.animation_state;
+        if state.is_dead() {
+            3
+        } else if state.is_attack() {
+            2
+        } else if state.is_casting() {
+            7
+        } else if state.is_sitting() {
+            6
+        } else if state.is_pickup() {
+            5
+        } else if state.is_hurt() {
+            4
+        } else if state.is_walking() || self.active_movement.is_some() {
+            1
+        } else {
+            0
+        }
+    }
+
     pub fn is_death_animation_over(&self) -> bool {
+        if let Some(granny) = self.granny.as_ref() {
+            return self.is_dead() && granny.is_death_motion_over();
+        }
+
         match self.animation_data.as_ref() {
             Some(animation_data) => self.is_dead() && animation_data.is_animation_over(&self.animation_state),
             None => false,
@@ -452,10 +387,15 @@ impl Common {
             if animation_data.is_animation_over(&self.animation_state)
                 && (self.animation_state.is_attack() || self.animation_state.is_pickup())
             {
-                self.animation_state.idle(self.entity_type, client_tick);
+                // 0x83A3B1: a player's attack2 ends in the ready stance, where the weapon and shield stay drawn; mounted
+                // players have none (0x83A181). Attack3, pick-up and monster attacks end in the stand.
+                match self.animation_state.ends_in_ready() && !is_mounted(self.job_id, self.look.options) {
+                    true => self.animation_state.ready(self.entity_type, client_tick),
+                    false => self.animation_state.idle(self.entity_type, client_tick),
+                }
             }
 
-            let frame = animation_data.get_frame(&self.animation_state, camera, self.direction);
+            let frame = animation_data.get_frame(&self.animation_state, self.sprite_direction(camera));
 
             match frame.event {
                 Some(ActionEvent::Sound { key }) => {
@@ -491,13 +431,6 @@ impl Common {
 
                 self.tile_position = next_step.arrival_position;
 
-                let last_step_position = Vector2::new(last_step.arrival_position.x as isize, last_step.arrival_position.y as isize);
-                let next_step_position = Vector2::new(next_step.arrival_position.x as isize, next_step.arrival_position.y as isize);
-
-                let array = last_step_position - next_step_position;
-                let array: &[isize; 2] = array.as_ref();
-                self.direction = (*array).try_into().unwrap();
-
                 let Some(last_step_position) = map.get_world_position(last_step.arrival_position) else {
                     self.active_movement = active_movement.into();
                     return;
@@ -506,6 +439,11 @@ impl Common {
                     self.active_movement = active_movement.into();
                     return;
                 };
+
+                // The exe turns a walking actor along its movement (atan2 of the position change, 0x74EC6F-0x74ECD8).
+                if let Some(rotation) = facing::turn(last_step_position, next_step_position) {
+                    self.rotation = rotation;
+                }
 
                 let clamped_tick = u32::max(last_step.arrival_timestamp, client_tick.0);
                 let total = next_step.arrival_timestamp - last_step.arrival_timestamp;
@@ -861,9 +799,38 @@ impl Common {
                 self.entity_id,
                 self.world_position,
                 &self.animation_state,
-                self.direction,
+                self.sprite_direction(camera),
                 self.fade_state.calculate_alpha(client_tick),
                 self.scale,
+            );
+        }
+    }
+
+    /// Name of the Granny model drawn for this entity.
+    #[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+    pub fn granny_model_name(&self) -> Option<&str> {
+        self.granny.as_ref().map(GrannyActor::model_name)
+    }
+
+    pub fn update_granny(&mut self, device: &Device, queue: &Queue, client_tick: ClientTick) {
+        if let Some(granny) = self.granny.as_mut() {
+            granny.update(device, queue, self.animation_state.granny_motion(), client_tick);
+        }
+    }
+
+    pub fn render_granny(
+        &self,
+        model_instructions: &mut Vec<ModelInstruction>,
+        model_batches: &mut Vec<ModelBatch>,
+        client_tick: ClientTick,
+    ) {
+        if let Some(granny) = self.granny.as_ref() {
+            granny.render(
+                model_instructions,
+                model_batches,
+                self.world_position,
+                self.rotation,
+                self.fade_state.calculate_alpha(client_tick),
             );
         }
     }
@@ -876,7 +843,7 @@ impl Common {
                 camera,
                 self.world_position,
                 &self.animation_state,
-                self.direction,
+                self.sprite_direction(camera),
                 Color::rgb_u8(255, 0, 0),
                 Color::rgb_u8(0, 255, 0),
                 self.scale,
@@ -927,6 +894,29 @@ pub struct Player {
     pub luck_stat_points_cost: u8,
     pub attack_speed: u32,
     pub skill_points: u32,
+    pub name: String,
+    pub base_experience: u64,
+    pub next_base_experience: u64,
+    pub job_experience: u64,
+    pub next_job_experience: u64,
+    pub weight: u32,
+    pub maximum_weight: u32,
+    pub zeny: u32,
+    pub attack1: u32,
+    pub attack2: u32,
+    pub magic_attack1: u32,
+    pub magic_attack2: u32,
+    pub hit: u32,
+    pub flee1: u32,
+    pub flee2: u32,
+    pub defense1: u32,
+    pub defense2: u32,
+    pub magic_defense1: u32,
+    pub magic_defense2: u32,
+    pub critical: u32,
+    /// POW..CRT, the trait points and the derived trait values (4th jobs), see [PlayerTraits].
+    #[hidden_element]
+    pub traits: PlayerTraits,
 }
 
 impl Player {
@@ -981,6 +971,27 @@ impl Player {
             luck_stat_points_cost: 0,
             attack_speed: 0,
             skill_points: 0,
+            name: character_information.name.clone(),
+            base_experience: character_information.experience.max(0) as u64,
+            next_base_experience: 0,
+            job_experience: character_information.job_experience.max(0) as u64,
+            next_job_experience: 0,
+            weight: 0,
+            maximum_weight: 0,
+            zeny: character_information.money.max(0) as u32,
+            attack1: 0,
+            attack2: 0,
+            magic_attack1: 0,
+            magic_attack2: 0,
+            hit: 0,
+            flee1: 0,
+            flee2: 0,
+            defense1: 0,
+            defense2: 0,
+            magic_defense1: 0,
+            magic_defense2: 0,
+            critical: 0,
+            traits: PlayerTraits::default(),
         }
     }
 
@@ -1036,7 +1047,29 @@ impl Player {
             StatType::LuckStatPointCost(cost) => self.luck_stat_points_cost = cost,
             StatType::AttackSpeed(attack_speed) => self.attack_speed = attack_speed,
             StatType::SkillPoints(skill_points) => self.skill_points = skill_points,
-            _ => {}
+            StatType::BaseExperience(value) => self.base_experience = value,
+            StatType::NextBaseExperience(value) => self.next_base_experience = value,
+            StatType::JobExperience(value) => self.job_experience = value,
+            StatType::NextJobExperience(value) => self.next_job_experience = value,
+            StatType::Weight(value) => self.weight = value,
+            StatType::MaximumWeight(value) => self.maximum_weight = value,
+            StatType::Zeny(value) => self.zeny = value,
+            StatType::Attack1(value) => self.attack1 = value,
+            StatType::Attack2(value) => self.attack2 = value,
+            StatType::MagicAttack1(value) => self.magic_attack1 = value,
+            StatType::MagicAttack2(value) => self.magic_attack2 = value,
+            StatType::Hit(value) => self.hit = value,
+            StatType::Flee1(value) => self.flee1 = value,
+            StatType::Flee2(value) => self.flee2 = value,
+            StatType::Defense1(value) => self.defense1 = value,
+            StatType::Defense2(value) => self.defense2 = value,
+            StatType::MagicDefense1(value) => self.magic_defense1 = value,
+            StatType::MagicDefense2(value) => self.magic_defense2 = value,
+            StatType::Critical(value) => self.critical = value,
+            // The trait stats, their costs and derived values (w4-r28-traits).
+            other => {
+                self.traits.update(&other);
+            }
         }
     }
 
@@ -1103,8 +1136,7 @@ impl Player {
     }
 
     pub fn get_entity_part_files(&self, library: &Library) -> Vec<String> {
-        let common = self.get_common();
-        get_entity_part_files(library, common.entity_type, common.job_id, common.sex, Some(self.hair_id))
+        self.get_common().get_entity_part_files(library)
     }
 }
 
@@ -1203,14 +1235,14 @@ pub enum Entity {
 }
 
 impl Entity {
-    fn get_common(&self) -> &Common {
+    pub fn get_common(&self) -> &Common {
         match self {
             Self::Player(player) => player.get_common(),
             Self::Npc(npc) => npc.get_common(),
         }
     }
 
-    fn get_common_mut(&mut self) -> &mut Common {
+    pub fn get_common_mut(&mut self) -> &mut Common {
         match self {
             Self::Player(player) => player.get_common_mut(),
             Self::Npc(npc) => npc.get_common_mut(),
@@ -1227,6 +1259,23 @@ impl Entity {
 
     pub fn get_entity_type(&self) -> EntityType {
         self.get_common().entity_type
+    }
+
+    /// What the mouse does with this actor (pick class 0x75F780, mouse handler 0x77BE70).
+    pub fn pick(&self) -> exe_table::Pick {
+        let common = self.get_common();
+        exe_table::table().pick(common.job_id, common.look.object_type)
+    }
+
+    /// Hover name colour (0x76EA70).
+    pub fn name_color(&self) -> crate::Color {
+        let common = self.get_common();
+        exe_table::table().name_color(common.job_id, common.look.object_type)
+    }
+
+    /// PK mode of the appear packet (isPKModeON, actor+0x2CC): class-4 clicks attack.
+    pub fn pk_mode(&self) -> bool {
+        self.get_common().look.pk_mode
     }
 
     pub fn is_death_animation_over(&self) -> bool {
@@ -1285,16 +1334,23 @@ impl Entity {
         let common = self.get_common_mut();
         common.job_id = job_id;
         common.scale = scale;
+        common.granny_job = is_granny_job(library, job_id);
     }
 
     pub fn set_hair(&mut self, hair_id: usize) {
         if let Self::Player(player) = self {
             player.hair_id = hair_id
         }
+        self.get_common_mut().look.hair_style = hair_id as u16;
     }
 
     pub fn set_animation_data(&mut self, animation_data: Arc<AnimationData>) {
         self.get_common_mut().animation_data = Some(animation_data)
+    }
+
+    pub fn set_granny_model(&mut self, model: Arc<GrannyModel>, client_tick: ClientTick) {
+        let common = self.get_common_mut();
+        common.granny = Some(GrannyActor::new(model, common.job_id.0, client_tick));
     }
 
     pub fn get_entity_part_files(&self, library: &Library) -> Vec<String> {
@@ -1324,6 +1380,20 @@ impl Entity {
         self.get_common().world_position
     }
 
+    /// ACT direction the body is drawn with from this camera (0x74A760).
+    pub fn get_sprite_direction(&self, camera: &dyn Camera) -> usize {
+        self.get_common().sprite_direction(camera)
+    }
+
+    pub fn hold_animation(&mut self, client_tick: ClientTick) {
+        self.get_common_mut().animation_state.hold(client_tick);
+    }
+
+    #[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+    pub fn animation_time(&self) -> u32 {
+        self.get_common().animation_state.time()
+    }
+
     pub fn set_position(&mut self, map: &Map, position: TilePosition, client_tick: ClientTick) {
         self.get_common_mut().set_position(map, position, client_tick);
     }
@@ -1343,24 +1413,62 @@ impl Entity {
         self.get_common_mut().animation_state.pickup(entity_type, client_tick);
     }
 
-    pub fn rotate_towards(&mut self, target_position: TilePosition) {
+    /// 0x748960: turns toward a world point (the target's current position); no change on the same point.
+    pub fn turn_toward(&mut self, target_position: Point3<f32>) {
         let common = self.get_common_mut();
-
-        // FIX: This check is a little bit broken. This will prefer rotation diagonally
-        // over rotating straight.
-        if let Ok(direction) = Direction::try_from([
-            (common.tile_position.x as isize - target_position.x as isize).clamp(-1, 1),
-            (common.tile_position.y as isize - target_position.y as isize).clamp(-1, 1),
-        ]) {
-            common.direction = direction;
+        if let Some(rotation) = facing::turn(common.world_position, target_position) {
+            common.rotation = rotation;
         }
     }
 
-    pub fn set_attack(&mut self, attack_duration: u32, critical: bool, client_tick: ClientTick) {
+    /// Basic attack motion (0x7654A0 -> SetState(2)); a player's attack2 / attack3 comes from its job, sex and weapon.
+    pub fn set_attack(&mut self, library: &Library, attack_duration: u32, client_tick: ClientTick) {
         let entity_type = self.get_entity_type();
-        self.get_common_mut()
-            .animation_state
-            .attack(entity_type, attack_duration, critical, client_tick);
+        let common = self.get_common_mut();
+        let attack3 = matches!(entity_type, EntityType::Player | EntityType::Hidden) && {
+            let job = mounted_job(common.job_id, common.look.options).0 as u32;
+            let sex = u8::from(matches!(common.sex, Sex::Male));
+            // ponytail: the client tick stands in for the exe's rand() of the random jobs.
+            facing::attack3(job, sex, weapon_type(library, &common.look), client_tick.0)
+        };
+        common.animation_state.attack(entity_type, attack_duration, attack3, client_tick);
+    }
+
+    /// w2-r04-combat: sit down (players), cast pose, facing and sitting query.
+    pub fn set_sitting(&mut self, client_tick: ClientTick) {
+        let entity_type = self.get_entity_type();
+        self.get_common_mut().animation_state.sit(entity_type, client_tick);
+    }
+
+    pub fn set_casting(&mut self, duration: u32, client_tick: ClientTick) {
+        let entity_type = self.get_entity_type();
+        if matches!(entity_type, EntityType::Player | EntityType::Hidden) {
+            self.get_common_mut().animation_state.cast(entity_type, duration, client_tick);
+        }
+    }
+
+    /// Body direction in server numbering (0 north, 2 west, 4 south, 6 east): rotation `(direction + 4) * 45` (0x7A1841).
+    pub fn set_server_direction(&mut self, direction: u8, head_direction: usize) {
+        let common = self.get_common_mut();
+        common.rotation = facing::server_rotation(direction);
+        common.head_direction = head_direction;
+    }
+
+    /// Body direction (server numbering, nearest to the rotation) and head direction.
+    #[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+    pub fn get_facing(&self) -> (u8, usize) {
+        let common = self.get_common();
+        (facing::server_direction(common.rotation), common.head_direction)
+    }
+
+    /// The actor rotation in degrees (exe [actor+0x4C]).
+    pub fn get_rotation(&self) -> f32 {
+        self.get_common().rotation
+    }
+
+    #[cfg_attr(not(feature = "mcp"), allow(dead_code))]
+    pub fn is_sitting(&self) -> bool {
+        self.get_common().animation_state.is_sitting()
     }
 
     pub fn stopped_moving(&self) -> bool {

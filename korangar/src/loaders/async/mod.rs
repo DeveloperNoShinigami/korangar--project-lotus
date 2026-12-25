@@ -13,18 +13,21 @@ use rayon::{ThreadPool, ThreadPoolBuilder};
 use crate::graphics::Texture;
 use crate::init_tls_rand;
 use crate::loaders::error::LoadError;
-use crate::loaders::{ActionLoader, AnimationLoader, ImageType, MapLoader, ModelLoader, Sprite, SpriteLoader, TextureLoader, VideoLoader};
+use crate::loaders::{
+    ActionLoader, AnimationLoader, GrannyLoader, GrannyModel, ImageType, MapLoader, ModelLoader, Sprite, SpriteLoader, TextureLoader, VideoLoader,
+};
 use crate::state::skills::{LearnableSkill, SkillTabLayout, SkillTreeLayout};
 #[cfg(feature = "debug")]
 use crate::threads;
 use crate::world::{
-    Actions, AnimationData, EntityType, ItemName, ItemNameKey, ItemResource, ItemResourceKey, Library, Map, ResourceMetadata,
+    Actions, AnimationData, EntityType, ItemInfo, ItemName, ItemNameKey, ItemResource, ItemResourceKey, Library, Map, ResourceMetadata,
     SkillListInformation, SkillListKey, SkillListRequirements, SpriteAnimationState,
 };
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub enum LoaderId {
     AnimationData(EntityId),
+    GrannyModel(EntityId),
     ItemSprite(ItemId),
     Map(String),
     SkillSprite(SkillId),
@@ -33,6 +36,7 @@ pub enum LoaderId {
 
 pub enum LoadableResource {
     AnimationData(Arc<AnimationData>),
+    GrannyModel(Arc<GrannyModel>),
     ItemSprite { texture: Arc<Texture> },
     SkillSprite { sprite: Arc<Sprite> },
     SkillActions { actions: Arc<Actions> },
@@ -59,6 +63,7 @@ pub struct AsyncLoader {
     sprite_loader: Arc<SpriteLoader>,
     texture_loader: Arc<TextureLoader>,
     video_loader: Arc<VideoLoader>,
+    granny_loader: Arc<GrannyLoader>,
     library: Arc<Library>,
     pending_loads: Arc<Mutex<HashMap<LoaderId, LoadStatus>>>,
     thread_pool: ThreadPool,
@@ -74,6 +79,7 @@ impl AsyncLoader {
         sprite_loader: Arc<SpriteLoader>,
         texture_loader: Arc<TextureLoader>,
         video_loader: Arc<VideoLoader>,
+        granny_loader: Arc<GrannyLoader>,
         library: Arc<Library>,
     ) -> Self {
         let thread_pool = ThreadPoolBuilder::new()
@@ -91,6 +97,7 @@ impl AsyncLoader {
             sprite_loader,
             texture_loader,
             video_loader,
+            granny_loader,
             library,
             pending_loads: Arc::new(Mutex::new(HashMap::new())),
             thread_pool,
@@ -104,6 +111,20 @@ impl AsyncLoader {
         entity_type: EntityType,
         entity_part_files: Vec<String>,
     ) -> Option<Arc<AnimationData>> {
+        // A job sprite name containing ".gr2" is a Granny actor (0x7778F9).
+        if let Some(name) = entity_part_files
+            .first()
+            .filter(|file| file.to_ascii_lowercase().contains(".gr2"))
+            .map(|file| file.rsplit('\\').next().unwrap_or(file).to_owned())
+        {
+            let granny_loader = self.granny_loader.clone();
+            let library = self.library.clone();
+            self.request_load(LoaderId::GrannyModel(entity_id), move || {
+                Ok(LoadableResource::GrannyModel(granny_loader.get_or_load(&library, &name)?))
+            });
+            return None;
+        }
+
         match self.animation_loader.get(&entity_part_files) {
             Some(animation_data) => Some(animation_data),
             None => {
@@ -218,7 +239,8 @@ impl AsyncLoader {
             })
             .to_string();
 
-        let metadata = ResourceMetadata { texture, name };
+        let slot_count = self.library.get::<ItemInfo>(item.item_id).slot_count();
+        let metadata = ResourceMetadata { texture, name, slot_count };
 
         InventoryItem { metadata, ..item }
     }
@@ -238,7 +260,8 @@ impl AsyncLoader {
             })
             .to_string();
 
-        let metadata = ResourceMetadata { texture, name };
+        let slot_count = self.library.get::<ItemInfo>(item.item_id).slot_count();
+        let metadata = ResourceMetadata { texture, name, slot_count };
 
         ShopItem { metadata, ..item }
     }

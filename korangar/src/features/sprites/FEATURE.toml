@@ -1,0 +1,9 @@
+# Sprite layering (R2): look state of entities, part files, draw order. Packet 0x01D7 is claimed here.
+name = "sprites"
+type_name = "Sprites"
+window_classes = []
+network_event = true
+input_event = false
+mcp_ops = false
+packets = "sprites"
+takes_over_noops = ["StateChangePacket"]

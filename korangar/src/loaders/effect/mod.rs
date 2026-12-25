@@ -1,7 +1,9 @@
+use std::cell::OnceCell;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::{Arc, Mutex};
 
 use cgmath::Deg;
+use image::{Rgba, RgbaImage};
 #[cfg(feature = "debug")]
 use korangar_container::CacheStatistics;
 use korangar_container::SimpleCache;
@@ -14,7 +16,7 @@ use ragnarok_formats::version::GenericFormatMetadata;
 use wgpu::BlendFactor;
 
 use super::error::LoadError;
-use super::{ImageType, TextureLoader};
+use super::TextureLoader;
 use crate::graphics::Color;
 use crate::loaders::GameFileLoader;
 use crate::world::{AnimationType, Effect, Frame, FrameType, Layer, MultiTexturePresent};
@@ -49,18 +51,32 @@ impl EffectLoader {
         #[cfg(feature = "debug")]
         let timer = Timer::new_dynamic(format!("load effect from {}", path.magenta()));
 
-        let bytes = self
-            .game_file_loader
-            .get(&format!("data\\texture\\effect\\{path}"))
-            .map_err(LoadError::File)?;
+        // A .str that is missing or does not parse is a CResMgr::Get failure (kro_c1.exe 0x500D00): the red report of
+        // 0x5008E0 (w3-m2-map-load); the callers skip the effect (w3-f3-main-crashes).
+        let file_path = format!("data\\texture\\effect\\{path}");
+        let bytes = self.game_file_loader.get(&file_path).map_err(|error| {
+            self.game_file_loader.report_load_failure(&file_path);
+            LoadError::File(error)
+        })?;
         let mut byte_reader: ByteReader = ByteReader::with_default_metadata::<GenericFormatMetadata>(&bytes);
 
         // TODO: Add fallback
-        let effect_data = EffectData::from_bytes(&mut byte_reader).map_err(LoadError::Conversion)?;
+        let effect_data = EffectData::from_bytes(&mut byte_reader).map_err(|error| {
+            self.game_file_loader.report_load_failure(&file_path);
+            LoadError::Conversion(error)
+        })?;
 
         let prefix = match path.chars().rev().position(|character| character == '\\') {
             Some(offset) => path.split_at(path.len() - offset).0,
             None => "",
+        };
+
+        // CTexMgr::GetTexture (0x4EB3E0) hands out the 1x1 dummy 0xEE5BF8 for a texture that doesn't load (see map-load.md).
+        let dummy = OnceCell::new();
+        let dummy_texture = || {
+            dummy
+                .get_or_init(|| texture_loader.create_color("effect dummy", RgbaImage::from_pixel(1, 1, Rgba([255; 4])), false))
+                .clone()
         };
 
         let effect = Arc::new(Effect::new(
@@ -73,15 +89,25 @@ impl EffectLoader {
                     let mut previous_source_blend_factor = None;
                     let mut previous_destination_blend_factor = None;
 
+                    let mut textures: Vec<_> = layer_data
+                        .texture_names
+                        .into_iter()
+                        .map(|name| {
+                            let path = format!("effect\\{}{}", prefix, name.name);
+                            texture_loader.get_or_load_world(&path)
+                        })
+                        .collect();
+
+                    // CEZeffectRes::GetTexture (kro_c1.exe 0x9F6660) hands out the texture manager's dummy for an index
+                    // past the layer's textures (0x9F667C, 0xEE5BF8), so such a frame is drawn without a picture. The slot
+                    // after the last texture holds the dummy.
+                    let texture_count = textures.len();
+                    if layer_data.frames.iter().any(|frame| frame.texture_index as usize >= texture_count) {
+                        textures.push(dummy_texture());
+                    }
+
                     Layer::new(
-                        layer_data
-                            .texture_names
-                            .into_iter()
-                            .map(|name| {
-                                let path = format!("effect\\{}{}", prefix, name.name);
-                                texture_loader.get_or_load(&path, ImageType::Color).unwrap()
-                            })
-                            .collect(),
+                        textures,
                         {
                             let frame_count = layer_data.frames.len();
                             let mut map = Vec::with_capacity(frame_count);
@@ -136,7 +162,7 @@ impl EffectLoader {
                                     frame.offset,
                                     frame.uv,
                                     frame.xy,
-                                    frame.texture_index as usize,
+                                    (frame.texture_index as usize).min(texture_count),
                                     animation_type,
                                     frame.delay,
                                     Deg(frame.angle / (1024.0 / 360.0)).into(),
@@ -186,7 +212,13 @@ impl EffectLoader {
 
 fn parse_blend_factor(value: i32, previous: Option<BlendFactor>, is_source: bool) -> BlendFactor {
     match value {
-        0 => previous.unwrap(),
+        // A key without a blend factor keeps the one before it. The first key of a layer has none: kro_c1.exe sets
+        // SRCBLEND 5 (SRCALPHA) and DESTBLEND 6 (INVSRCALPHA) when the device starts (0x4D5586 / 0x4D5595) and passes the
+        // key's value on unchanged (0x4E8B7B, 0x4E8B8C), where a 0 is no valid D3DBLEND and keeps the state.
+        0 => previous.unwrap_or(match is_source {
+            true => BlendFactor::SrcAlpha,
+            false => BlendFactor::OneMinusSrcAlpha,
+        }),
         1 => BlendFactor::Zero,
         2 => BlendFactor::One,
         3 => BlendFactor::Src,
@@ -247,5 +279,26 @@ fn parse_mt_present(value: i32) -> MultiTexturePresent {
             print_debug!("[{}] unknown multi texture present found in frame data: {value}", "error".red());
             MultiTexturePresent::None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wgpu::BlendFactor;
+
+    use super::parse_blend_factor;
+
+    // kro_c1.exe: the device starts with SRCBLEND SRCALPHA / DESTBLEND INVSRCALPHA (0x4D5586, 0x4D5595); a key without a
+    // blend factor leaves the state alone. The first key of a layer used to hit `previous.unwrap()`.
+    #[test]
+    fn a_first_key_without_a_blend_factor_gets_the_device_default() {
+        assert_eq!(parse_blend_factor(0, None, true), BlendFactor::SrcAlpha);
+        assert_eq!(parse_blend_factor(0, None, false), BlendFactor::OneMinusSrcAlpha);
+    }
+
+    #[test]
+    fn a_key_without_a_blend_factor_keeps_the_previous_one() {
+        assert_eq!(parse_blend_factor(0, Some(BlendFactor::One), true), BlendFactor::One);
+        assert_eq!(parse_blend_factor(2, Some(BlendFactor::Zero), true), BlendFactor::One);
     }
 }

@@ -1,0 +1,10 @@
+# Old CRagEffect host (w3-e3-1-old-effect-host): the old effect ids (0x74BF80) that the skill packets launch, taken from the
+# w3-f8 hook take_skill_effect_requests. Table data\korangar\exe\old_effects.ron (generated, exe addresses), facts in
+# work/phase2/exe-facts/old-effects.md. No packets of its own.
+name = "old_effects"
+type_name = "OldEffects"
+window_classes = []
+network_event = false
+input_event = false
+mcp_ops = false
+takes_over_noops = []

@@ -37,17 +37,24 @@ impl FromBytes for PaletteImageData {
                 Vec::from_n_bytes(byte_reader, image_size).trace::<Self>()?
             }
             image_size => {
+                // The stored length is the exact byte size of the RLE stream. Like the original client we read
+                // exactly that many bytes, leave pixels the stream does not reach transparent (index 0, as in
+                // Crusader_male frame 110, whose stream is a single "00 5d" run for a 59x71 image) and ignore
+                // trailing bytes once the image is full. Only a run that overflows the image is corrupt.
+                let encoded = u16::from_bytes(byte_reader).trace::<Self>()? as usize;
+                let stream = byte_reader.slice::<Self>(encoded)?;
                 let mut data = vec![0; image_size];
-                let mut encoded = u16::from_bytes(byte_reader).trace::<Self>()?;
                 let mut next = 0;
+                let mut stream = stream.iter();
 
-                while next < image_size && encoded > 0 {
-                    let byte = byte_reader.byte::<Self>()?;
-                    encoded -= 1;
+                while next < image_size {
+                    let Some(&byte) = stream.next() else { break };
 
                     if byte == 0 {
-                        let length = usize::max(byte_reader.byte::<Self>()? as usize, 1);
-                        encoded -= 1;
+                        let length = *stream
+                            .next()
+                            .ok_or(ConversionError::from_message("truncated palette image run"))?;
+                        let length = usize::max(length as usize, 1);
 
                         if next + length > image_size {
                             return Err(ConversionError::from_message("too much data encoded in palette image"));
@@ -59,11 +66,6 @@ impl FromBytes for PaletteImageData {
                         next += 1;
                     }
                 }
-
-                if next != image_size || encoded > 0 {
-                    return Err(ConversionError::from_message("badly encoded palette image"));
-                }
-
                 data
             }
         };
@@ -124,4 +126,56 @@ pub struct SpriteData {
     pub rgba_image_data: Vec<RgbaImageData>,
     #[version_equals_or_above(1, 1)]
     pub palette: Option<Palette>,
+}
+
+#[cfg(test)]
+mod tests {
+    use ragnarok_bytes::{ByteReader, FromBytes};
+
+    use super::SpriteData;
+    use crate::version::GenericFormatMetadata;
+
+    /// Builds an SPR 2.1 with one palette image per `(width, height, rle)` entry and a zeroed palette.
+    fn sprite(images: &[(u16, u16, &[u8])]) -> Vec<u8> {
+        let mut bytes = vec![b'S', b'P', 1, 2];
+        bytes.extend((images.len() as u16).to_le_bytes());
+        bytes.extend(0u16.to_le_bytes());
+        for (width, height, rle) in images {
+            bytes.extend(width.to_le_bytes());
+            bytes.extend(height.to_le_bytes());
+            bytes.extend((rle.len() as u16).to_le_bytes());
+            bytes.extend(*rle);
+        }
+        bytes.extend([0u8; 256 * 4]);
+        bytes
+    }
+
+    fn load(bytes: &[u8]) -> Result<SpriteData, String> {
+        let mut byte_reader = ByteReader::with_default_metadata::<GenericFormatMetadata>(bytes);
+        SpriteData::from_bytes(&mut byte_reader).map_err(|error| format!("{error:?}"))
+    }
+
+    #[test]
+    fn rle_stream_shorter_than_image_leaves_rest_transparent() {
+        // Crusader_male frame 110: a 59x71 image whose stream is the single run "00 5d".
+        let sprite = load(&sprite(&[(2, 2, &[0, 3])])).unwrap();
+        assert_eq!(sprite.palette_image_data[0].data.0, vec![0; 4]);
+    }
+
+    #[test]
+    fn trailing_stream_bytes_are_skipped_and_next_image_stays_aligned() {
+        let sprite = load(&sprite(&[(2, 2, &[7, 0, 2, 8, 9]), (1, 1, &[5])])).unwrap();
+        assert_eq!(sprite.palette_image_data[0].data.0, vec![7, 0, 0, 8]);
+        assert_eq!(sprite.palette_image_data[1].data.0, vec![5]);
+    }
+
+    #[test]
+    fn run_overflowing_the_image_is_rejected() {
+        assert!(load(&sprite(&[(2, 2, &[0, 5])])).is_err());
+    }
+
+    #[test]
+    fn run_without_length_byte_is_an_error_not_a_panic() {
+        assert!(load(&sprite(&[(2, 2, &[0])])).is_err());
+    }
 }

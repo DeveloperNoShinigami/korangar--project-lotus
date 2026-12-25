@@ -1,0 +1,11 @@
+# Reputation (w3-r18-friends-clan): the reputation manager (0x0B8D points per type) and UIReputeWnd 0x15A (opened by
+# 0x0B8E and the basic info tray's mi_repute button).
+name = "reputation"
+type_name = "Reputation"
+window_classes = ["Reputation"]
+network_event = true      # NetworkEvent::Reputation(ReputationEvent), handler in network.rs
+input_event = true        # InputEvent::Reputation(ReputationInput), handler in input.rs
+mcp_ops = true            # Op::Reputation(ReputationOp), tool kg_reputation in mcp/tools/reputation.rs
+packets = "reputation"
+claims = ["0x0B8D","0x0B8E"]
+takes_over_noops = ["ReputationPacket"]

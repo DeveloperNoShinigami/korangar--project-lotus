@@ -1,0 +1,10 @@
+﻿# Attendance and private airship (w4-r23-cash-bank-misc): 0x0AEF/0x0AF0, ui open type 7, 0x0A49/0x0A4A.
+name = "attendance"
+type_name = "Attendance"
+window_classes = ["Attendance"]
+network_event = true      # NetworkEvent::Attendance(AttendanceEvent), handler in network.rs
+input_event = true        # InputEvent::Attendance(AttendanceInput), handler in input.rs
+mcp_ops = true            # Op::Attendance(AttendanceOp), tool kg_attendance in mcp/tools/attendance.rs
+packets = "attendance"
+takes_over_noops = []
+

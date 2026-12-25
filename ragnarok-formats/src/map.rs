@@ -21,8 +21,11 @@ pub struct MapData {
     #[version_equals_or_above(2, 5)]
     #[build_version]
     pub build_version: Option<BuildVersion>,
+    /// 1: the alpha list is drawn in two passes, texels of alpha >= 0xF0 with
+    /// depth write first (kro_c1.exe reads it at 0xA096E0, 0x65D876 copies it
+    /// to the renderer, 0x4EA558 tests it).
     #[version_equals_or_above(2, 2)]
-    pub _unknown: Option<u8>,
+    pub two_pass_alpha: Option<u8>,
     #[length(40)]
     pub _ini_file: String,
     #[length(40)]
@@ -323,18 +326,20 @@ pub enum ResourceType {
     LightSource,
     SoundSource,
     EffectSource,
+    /// Any other type id. The exe skips such a record without reading further bytes.
+    Unknown,
 }
 
 impl FromBytes for ResourceType {
     fn from_bytes(byte_reader: &mut ByteReader) -> ConversionResult<Self> {
         let index = i32::from_bytes(byte_reader).trace::<Self>()?;
-        match index {
-            1 => Ok(ResourceType::Object),
-            2 => Ok(ResourceType::LightSource),
-            3 => Ok(ResourceType::SoundSource),
-            4 => Ok(ResourceType::EffectSource),
-            _ => Err(ConversionError::from_message(format!("invalid object type {index}"))),
-        }
+        Ok(match index {
+            1 => ResourceType::Object,
+            2 => ResourceType::LightSource,
+            3 => ResourceType::SoundSource,
+            4 => ResourceType::EffectSource,
+            _ => ResourceType::Unknown,
+        })
     }
 }
 
@@ -393,7 +398,9 @@ impl MapResources {
 
 impl FromBytes for MapResources {
     fn from_bytes(byte_reader: &mut ByteReader) -> ConversionResult<Self> {
-        let resources_amount = u32::from_bytes(byte_reader).trace::<Self>()?;
+        // CWorld::LoadRsw (exe 0xA09540) reads the count as a signed int and loops
+        // `while (i < count)`, so a negative count reads no resource at all.
+        let resources_amount = i32::from_bytes(byte_reader).trace::<Self>()?.max(0) as u32;
 
         let mut objects = Vec::new();
         let mut light_sources = Vec::new();
@@ -401,9 +408,13 @@ impl FromBytes for MapResources {
         let mut effect_sources = Vec::new();
 
         for index in 0..resources_amount {
+            // The exe dispatches on `type - 1` through a 4 entry jump table (0xA0A420) and
+            // `ja`s past it for anything else (0xA09C6E): an unknown type consumes only the
+            // type int and the record is skipped silently, it is not an error.
             let resource_type = ResourceType::from_bytes(byte_reader).trace::<Self>()?;
 
             match resource_type {
+                ResourceType::Unknown => {}
                 ResourceType::Object => {
                     let mut object = ObjectData::from_bytes(byte_reader).trace::<Self>()?;
                     // offset the objects slightly to avoid depth buffer fighting
@@ -551,6 +562,74 @@ pub struct SoundSource {
     pub range: f32,
     #[version_equals_or_above(2, 0)]
     pub cycle: Option<f32>,
+}
+
+#[cfg(test)]
+mod rsw_layout {
+    //! Object list layout of an RSW as read by the exe (CWorld::LoadRsw 0xA09540).
+    use ragnarok_bytes::{ByteReader, FromBytes};
+
+    use super::MapData;
+    use crate::version::MapFormatMetadata;
+
+    const QUADTREE_BYTES: usize = 1365 * 48;
+
+    /// RSW 2.6 without the water block, `objects` appended after the object count.
+    fn rsw_2_6(build: i32, count: i32, objects: &[u8]) -> Vec<u8> {
+        let mut bytes = b"GRSW".to_vec();
+        bytes.extend([2, 6]);
+        bytes.extend(build.to_le_bytes());
+        bytes.push(0);
+        bytes.extend([0u8; 40 * 4]);
+        bytes.extend([0u8; 4 + 4 + 12 + 12 + 4]);
+        bytes.extend([0u8; 16]);
+        bytes.extend(count.to_le_bytes());
+        bytes.extend(objects);
+        bytes.extend(vec![0u8; QUADTREE_BYTES]);
+        bytes
+    }
+
+    fn model_record(with_extra_byte: bool) -> Vec<u8> {
+        let mut bytes = 1i32.to_le_bytes().to_vec();
+        bytes.extend([0u8; 40 + 4 + 4 + 4]);
+        if with_extra_byte {
+            bytes.push(0);
+        }
+        bytes.extend([0u8; 80 + 80 + 36]);
+        bytes
+    }
+
+    fn parse(bytes: &[u8]) -> (MapData, bool) {
+        let mut byte_reader = ByteReader::with_default_metadata::<MapFormatMetadata>(bytes);
+        let data = MapData::from_bytes(&mut byte_reader).unwrap();
+        (data, byte_reader.is_empty())
+    }
+
+    /// The per-object byte exists from build 186 on (0xA09E29), so builds 161 and 205
+    /// are read differently and both must consume the file exactly.
+    #[test]
+    fn model_extra_byte_follows_the_build_number() {
+        for (build, extra_byte) in [(161, false), (185, false), (186, true), (205, true), (214, true)] {
+            let (data, empty) = parse(&rsw_2_6(build, 1, &model_record(extra_byte)));
+            assert_eq!(data.resources.objects.len(), 1, "build {build}");
+            assert!(empty, "build {build}");
+        }
+    }
+
+    /// The exe consumes only the type int of an unknown type and goes on (0xA09C6E), and a
+    /// negative count reads no record at all (0xA09C47).
+    #[test]
+    fn unknown_type_is_skipped_and_negative_count_reads_nothing() {
+        let mut objects = 447i32.to_le_bytes().to_vec();
+        objects.extend(model_record(true));
+        let (data, empty) = parse(&rsw_2_6(205, 2, &objects));
+        assert_eq!(data.resources.objects.len(), 1);
+        assert!(empty);
+
+        let (data, empty) = parse(&rsw_2_6(205, -1, &[]));
+        assert_eq!(data.resources.objects.len(), 0);
+        assert!(empty);
+    }
 }
 
 #[cfg(test)]

@@ -89,6 +89,10 @@ impl<App: Application> EventQueue<App> {
         self.events.iter_mut()
     }
 
+    pub fn retain(&mut self, keep: impl FnMut(&Event<App>) -> bool) {
+        self.events.retain(keep);
+    }
+
     pub fn drain(&mut self) -> Drain<'_, Event<App>> {
         self.events.drain(..)
     }

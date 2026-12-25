@@ -465,42 +465,29 @@ impl ModelLoader {
         #[cfg(feature = "debug")]
         let timer = Timer::new_dynamic(format!("load rsm model from {}", model_file.magenta()));
 
-        let bytes = match self.game_file_loader.get(&format!("data\\model\\{model_file}")) {
+        // No placeholder: a model that can't be loaded is reported (CResMgr::Get kro_c1.exe 0x500D00, 0x5008E0) and
+        // the map leaves its objects out (0x65DB65).
+        let file_path = format!("data\\model\\{model_file}");
+        let bytes = match self.game_file_loader.get(&file_path) {
             Ok(bytes) => bytes,
-            Err(_error) => {
+            Err(error) => {
                 #[cfg(feature = "debug")]
-                {
-                    print_debug!("Failed to load model: {:?}", _error);
-                    print_debug!("Replacing with fallback");
-                }
+                print_debug!("[{}] failed to load model: {:?}", "error".red(), error);
 
-                return self.load(
-                    texture_set_builder,
-                    model_vertices,
-                    model_indices,
-                    FALLBACK_MODEL_FILE,
-                    reverse_order,
-                );
+                self.game_file_loader.report_load_failure(&file_path);
+                return Err(LoadError::File(error));
             }
         };
         let mut byte_reader: ByteReader = ByteReader::with_default_metadata::<GenericFormatMetadata>(&bytes);
 
         let model_data = match ModelData::from_bytes(&mut byte_reader) {
             Ok(model_data) => model_data,
-            Err(_error) => {
+            Err(error) => {
                 #[cfg(feature = "debug")]
-                {
-                    print_debug!("Failed to load model: {:?}", _error);
-                    print_debug!("Replacing with fallback");
-                }
+                print_debug!("[{}] failed to load model: {:?}", "error".red(), error);
 
-                return self.load(
-                    texture_set_builder,
-                    model_vertices,
-                    model_indices,
-                    FALLBACK_MODEL_FILE,
-                    reverse_order,
-                );
+                self.game_file_loader.report_load_failure(&file_path);
+                return Err(LoadError::Conversion(error));
             }
         };
 

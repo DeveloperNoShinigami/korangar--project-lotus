@@ -1,0 +1,9 @@
+# Status effects (R5): 0x0983 / 0x0196 / 0x0984 status icons, 0x0229 body/health state, kg_status_effects.
+name = "status"
+type_name = "Status"
+window_classes = []
+network_event = true
+input_event = false
+mcp_ops = true
+packets = "status"
+takes_over_noops = []

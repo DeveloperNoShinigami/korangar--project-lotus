@@ -1,0 +1,12 @@
+# Friend list: the worked example of the feature slice layout (plan.md section 2.1).
+name = "friends"
+type_name = "Friends"
+window_classes = ["FriendList", "FriendRequest", "FriendConfirm", "FriendOptions"]
+network_event = true      # NetworkEvent::Friends(FriendsEvent), handler in network.rs
+input_event = true        # InputEvent::Friends(FriendsInput), handler in input.rs
+mcp_ops = true            # Op::Friends(FriendsOp), tools in mcp/tools/friends.rs
+packets = "friends"       # ragnarok-packets/src/feature_packets/friends.rs
+# 0x0201 0x0202 0x0203 0x0207 0x0208 0x0209 0x020A stay with w0-infra (packet-ownership.csv); w3-r18-friends-clan adds
+# 0x0206 and the exe's friend window (friend mode of UIMessengerGroupWnd), request box and messages.
+claims = ["0x0206"]
+takes_over_noops = ["FriendOnlineStatusPacket"]

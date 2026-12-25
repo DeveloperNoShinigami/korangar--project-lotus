@@ -176,6 +176,11 @@ impl SkillTree {
         }
     }
 
+    pub fn add_skill(&mut self, skill: LearnedSkill) {
+        self.skills.retain(|learned| learned.skill_id != skill.skill_id);
+        self.skills.push(skill);
+    }
+
     pub fn remove_skill(&mut self, skill_id: SkillId) {
         self.skills.retain(|skill| skill.skill_id != skill_id);
     }

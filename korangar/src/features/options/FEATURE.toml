@@ -1,0 +1,9 @@
+# Options of the original client: Game Settings (original skin), Shortcut Settings, Command List (Alt+Y) and Shortcut
+# List (Alt+M). The settings themselves live in settings/game.rs (GameSettings), the keys in input/binding.rs.
+name = "options"
+type_name = "Options"
+window_classes = ["ShortcutSettings", "ShortcutList", "CommandList"]
+network_event = false
+input_event = true        # InputEvent::Options(OptionsInput), handler in input.rs
+mcp_ops = true            # Op::Options(OptionsOp), tools kg_settings / kg_macro in mcp/tools/options.rs
+takes_over_noops = []

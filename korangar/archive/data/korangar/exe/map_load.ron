@@ -1,0 +1,37 @@
+// kro_c1.exe resource manager (CResMgr): the resource types and the load-failure report. Read as
+// data\korangar\exe\map_load.ron through the game file loader, so any archive layer can override it.
+(
+    // Extension -> directory below data\ of each resource type: CResMgr::RegisterType 0x501C50(extension, directory,
+    // factory), called by the static initialisers at these addresses. CResMgr::Get 0x500D00 looks the requested name up in
+    // resnametable.txt (GetResName 0x501210) and puts the directory in front unless the name already starts with it
+    // (0x5016F0). An extension that is not listed is no resource: Get returns NULL without a report (0x500B60).
+    resource_types: {
+        "act": "sprite\\",          // 0x44D61D
+        "rma": "model\\",           // 0x44D70D
+        "gat": "",                  // 0x44D8B9 (0xD01882)
+        "tga": "texture\\",         // 0x44DA2D
+        "jpg": "texture\\",         // 0x44DAAD
+        "png": "texture\\",         // 0x44DB2D
+        "bmp": "texture\\",         // 0x44DBAD
+        "gif": "texture\\",         // 0x44DC88
+        "ebm": "..\\_tmpEmblem\\",  // 0x44DE15 (0xD67958)
+        "str": "texture\\effect\\", // 0x44DFCC
+        "gnd": "",                  // 0x44E1BB
+        "imf": "imf\\",             // 0x44E359
+        "rsx": "model\\",           // 0x44E56F
+        "gr2": "model\\3dmob\\",    // 0x44E60D
+        "rsm": "model\\",           // 0x44E6AD
+        "rsm2": "model\\",          // 0x44E72D
+        "pal": "palette\\",         // 0x44EBBD
+        "spr": "sprite\\",          // 0x44F163
+        "wav": "wav\\",             // 0x44F2DD
+        "rsw": "",                  // 0x44F89A
+    },
+    // 0x5008E0: no report when the full path ends in this extension (_stricmp with 0xD14794).
+    report_skip_extension: ".ebm",
+    // 0x5008E0: first of the three chat lines (0x500A36, string 0xD1479C); the second is the requested name (0x500A57),
+    // the third the full path below data\ (0x500A78).
+    report_title: "Resource File Loading fail",
+    // Colour argument of the three 0x642FB0 calls: COLORREF 0x000000FF, red.
+    report_color: (255, 0, 0),
+)

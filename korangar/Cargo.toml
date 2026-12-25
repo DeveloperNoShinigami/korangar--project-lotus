@@ -50,6 +50,14 @@ sys-locale = { workspace = true }
 walkdir = { workspace = true }
 wgpu = { workspace = true, features = ["static-dxc", "spirv"] }
 winit = { workspace = true }
+# Only used by the `mcp` feature (dev client). Not part of the player build.
+base64 = { version = "0.22", optional = true }
+serde_json = { version = "1", optional = true }
+
+# GDI text of the original client (the map-name banner titles in the client's SCDream6.otf); the player menu's C-Code
+# row copies to the clipboard like the exe (0x78C41A: GlobalAlloc / SetClipboardData).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 sevenz-rust2 = { workspace = true, features = ["compress"] }
@@ -59,3 +67,7 @@ debug = ["korangar-audio/debug", "korangar-debug", "korangar-interface/debug", "
 plain = ["korangar-debug/plain"]
 unicode = ["korangar-debug/unicode"]
 flac = ["korangar-audio/flac"]
+# Dev client: built-in MCP server so AI agents can play and test the game
+# (loopback only, port 17424). Off by default; the player build must not enable it.
+# It implies `debug` (packet callbacks, inspector windows), so `--features mcp` is enough.
+mcp = ["debug", "dep:base64", "dep:serde_json"]

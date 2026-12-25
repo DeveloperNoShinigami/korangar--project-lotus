@@ -77,7 +77,7 @@ impl Actions {
         let direction = camera_direction % 8;
         let action_index = animation_state.get_action_index(direction);
         let delay = self.delays[action_index % self.delays.len()];
-        let factor = delay * 50.0;
+        let factor = delay * crate::world::animation::ACT_INTERVAL_MS;
 
         // We must use f64 here, so that the microsecond u32 value of
         // `animation_state.time` can always be properly represented.

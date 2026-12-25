@@ -1,3 +1,5 @@
+mod prim;
+
 use std::sync::Arc;
 
 use cgmath::{Point3, Rad, Vector2, Vector3};
@@ -7,6 +9,10 @@ use ragnarok_formats::map::EffectSource;
 use ragnarok_packets::EntityId;
 use wgpu::BlendFactor;
 
+pub use self::prim::{
+    EmitterLabel, EmitterParams, ENHANCED_PARTICLES, PARTICLES, ParticleEmitter, PrimEffect, load as load_prim_effects, table as prim_table,
+    to_world as client_to_world,
+};
 use crate::graphics::{Color, Texture};
 use crate::renderer::EffectRenderer;
 #[cfg(feature = "debug")]
@@ -23,6 +29,17 @@ pub trait EffectBase {
     fn register_point_lights(&self, point_light_manager: &mut PointLightManager, camera: &dyn Camera);
 
     fn render(&self, renderer: &mut EffectRenderer, camera: &dyn Camera);
+
+    /// The caster of a cast effect that the cancel packet 0x01B9 ends (the begin ring and the lock-on).
+    fn cast_caster(&self) -> Option<EntityId> {
+        None
+    }
+
+    /// The state of a cast effect for kg_combat.cast_effects.
+    #[cfg(feature = "mcp")]
+    fn mcp_cast(&self) -> Option<serde_json::Value> {
+        None
+    }
 }
 
 pub trait EffectSourceExt {
@@ -69,13 +86,28 @@ impl Effect {
         }
     }
 
-    pub fn render(&self, renderer: &mut EffectRenderer, camera: &dyn Camera, frame_timer: &FrameTimer, position: Point3<f32>) {
+    /// The length of one play (`max_key` frames at `frames_per_second`).
+    pub fn seconds(&self) -> f32 {
+        self.max_key as f32 / self.frames_per_second.max(1) as f32
+    }
+
+    /// `aim`: (effect centre, scale per pixel) turns the whole STR (renderer `exe_str_aim`).
+    /// `screen_offset`: `Some` draws with the exe STR placement (renderer `exe_str_corners`), `None` with the legacy one.
+    pub fn render(
+        &self,
+        renderer: &mut EffectRenderer,
+        camera: &dyn Camera,
+        frame_timer: &FrameTimer,
+        position: Point3<f32>,
+        screen_offset: Option<Vector2<f32>>,
+        aim: Option<(Point3<f32>, f32)>,
+    ) {
         for layer in &self.layers {
             let Some(frame) = layer.interpolate_frame(frame_timer) else {
                 continue;
             };
 
-            if frame.texture_index > layer.textures.len() {
+            if frame.texture_index >= layer.textures.len() {
                 continue;
             }
 
@@ -100,6 +132,8 @@ impl Effect {
                 frame.color,
                 frame.source_blend_factor,
                 frame.destination_blend_factor,
+                screen_offset,
+                aim,
             );
         }
     }
@@ -312,6 +346,7 @@ pub struct EffectWithLight {
     light_color: Color,
     light_intensity: f32,
     repeating: bool,
+    screen_offset: Option<Vector2<f32>>,
     current_light_intensity: f32,
     gets_deleted: bool,
 }
@@ -339,9 +374,17 @@ impl EffectWithLight {
             light_color,
             light_intensity,
             repeating,
+            screen_offset: None,
             current_light_intensity: 0.0,
             gets_deleted: false,
         }
+    }
+
+    /// Draws the STR the way the exe does: from the projected owner plus this offset in window pixels (STR_PLAY 0x7023E0
+    /// passes (0, -80) by default), layers scaled like the sprites around (320, 240). The world `effect_offset` should be 0.
+    pub fn with_screen_offset(mut self, screen_offset: Vector2<f32>) -> Self {
+        self.screen_offset = Some(screen_offset);
+        self
     }
 }
 
@@ -398,6 +441,8 @@ impl EffectBase for EffectWithLight {
                 camera,
                 &self.frame_timer,
                 self.center.to_position() + self.effect_offset,
+                self.screen_offset,
+                None,
             );
         }
     }
@@ -405,23 +450,62 @@ impl EffectBase for EffectWithLight {
 
 #[derive(Default)]
 pub struct EffectHolder {
-    effects: Vec<(Box<dyn EffectBase + Send + Sync>, Option<EntityId>)>,
+    effects: Vec<(Box<dyn EffectBase + Send + Sync>, Option<EntityId>, u32)>,
 }
 
 impl EffectHolder {
     pub fn add_effect(&mut self, effect: Box<dyn EffectBase + Send + Sync>) {
-        self.effects.push((effect, None));
+        self.effects.push((effect, None, 0));
     }
 
     pub fn add_unit(&mut self, effect: Box<dyn EffectBase + Send + Sync>, entity_id: EntityId) {
-        self.effects.push((effect, Some(entity_id)));
+        self.effects.push((effect, Some(entity_id), 0));
+    }
+
+    /// An effect of an entity with a tag (the registry effect id), so that a later launch of the same id sees it.
+    pub fn add_tagged(&mut self, effect: Box<dyn EffectBase + Send + Sync>, entity_id: EntityId, tag: u32) {
+        self.effects.push((effect, Some(entity_id), tag));
+    }
+
+    pub fn remove_tagged(&mut self, removed_entity_id: EntityId, removed_tag: u32) {
+        self.effects
+            .iter_mut()
+            .filter(|(_, entity_id, tag)| *tag == removed_tag && entity_id.is_some_and(|entity_id| entity_id == removed_entity_id))
+            .for_each(|(effect, ..)| effect.mark_for_deletion());
+    }
+
+    /// Every (owner, tag) of the tagged effects: one scan for any number of lookups.
+    pub fn tagged_groups(&self) -> std::collections::HashSet<(EntityId, u32)> {
+        self.effects.iter().filter_map(|(_, entity_id, tag)| entity_id.map(|entity_id| (entity_id, *tag))).collect()
+    }
+
+    pub fn has_tagged(&self, owner: EntityId, tag: u32) -> bool {
+        self.effects.iter().any(|(_, entity_id, t)| *t == tag && *entity_id == Some(owner))
     }
 
     pub fn remove_unit(&mut self, removed_entity_id: EntityId) {
         self.effects
             .iter_mut()
-            .filter(|(_, entity_id)| entity_id.is_some_and(|entity_id| entity_id == removed_entity_id))
-            .for_each(|(effect, _)| effect.mark_for_deletion());
+            .filter(|(_, entity_id, _)| entity_id.is_some_and(|entity_id| entity_id == removed_entity_id))
+            .for_each(|(effect, ..)| effect.mark_for_deletion());
+    }
+
+    /// 0x7BAC20 (cancel, 0x01B9): ends the begin ring and the lock-on of a caster.
+    pub fn cancel_cast(&mut self, caster: EntityId) {
+        self.effects
+            .iter_mut()
+            .filter(|(effect, ..)| effect.cast_caster() == Some(caster))
+            .for_each(|(effect, ..)| effect.mark_for_deletion());
+    }
+
+    #[cfg(feature = "mcp")]
+    pub fn mcp_cast_effects(&self) -> Vec<serde_json::Value> {
+        self.effects.iter().filter_map(|(effect, ..)| effect.mcp_cast()).collect()
+    }
+
+    #[cfg(feature = "mcp")]
+    pub fn len(&self) -> usize {
+        self.effects.len()
     }
 
     pub fn clear(&mut self) {
@@ -429,16 +513,16 @@ impl EffectHolder {
     }
 
     pub fn update(&mut self, entities: &[crate::world::Entity], delta_time: f32) {
-        self.effects.retain_mut(|(effect, _)| effect.update(entities, delta_time));
+        self.effects.retain_mut(|(effect, ..)| effect.update(entities, delta_time));
     }
 
     pub fn register_point_lights(&self, point_light_manager: &mut PointLightManager, camera: &dyn Camera) {
         self.effects
             .iter()
-            .for_each(|(effect, _)| effect.register_point_lights(point_light_manager, camera));
+            .for_each(|(effect, ..)| effect.register_point_lights(point_light_manager, camera));
     }
 
     pub fn render(&self, renderer: &mut EffectRenderer, camera: &dyn Camera) {
-        self.effects.iter().for_each(|(effect, _)| effect.render(renderer, camera));
+        self.effects.iter().for_each(|(effect, ..)| effect.render(renderer, camera));
     }
 }

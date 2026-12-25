@@ -1,4 +1,5 @@
 use std::num::{NonZeroU32, NonZeroU64};
+use std::ops::Range;
 use std::sync::Arc;
 
 use bumpalo::Bump;
@@ -7,8 +8,8 @@ use hashbrown::HashMap;
 use wgpu::util::StagingBelt;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingResource,
-    BindingType, BlendState, BufferBindingType, BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device, FragmentState,
-    MultisampleState, PipelineCompilationOptions, PipelineLayoutDescriptor, Queue, RenderPass, RenderPipeline, RenderPipelineDescriptor,
+    BindingType, BlendState, BufferBindingType, BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, CompareFunction,
+    DepthStencilState, Device, FragmentState, MultisampleState, PipelineCompilationOptions, PipelineLayoutDescriptor, Queue, RenderPass, RenderPipeline, RenderPipelineDescriptor,
     ShaderStages, TextureSampleType, TextureView, TextureViewDimension, VertexState,
 };
 
@@ -37,7 +38,8 @@ struct InstanceData {
     texture_size: [f32; 2],
     rectangle_type: u32,
     texture_index: i32,
-    padding: [f32; 2],
+    layer: u32,
+    padding: f32,
 }
 
 pub(crate) struct InterfaceRectangleDrawer {
@@ -47,13 +49,17 @@ pub(crate) struct InterfaceRectangleDrawer {
     bind_group_layout: BindGroupLayout,
     bind_group: BindGroup,
     pipeline: RenderPipeline,
+    /// Writes the colour key marks of one window (`fs_mark`).
+    mark_pipeline: RenderPipeline,
+    /// The instance ranges of the colour keyed windows, in draw order.
+    keyed_windows: Vec<Range<u32>>,
     draw_count: usize,
     instance_data: Vec<InstanceData>,
     bump: Bump,
     lookup: HashMap<u64, i32>,
 }
 
-impl Drawer<{ BindGroupCount::One }, { ColorAttachmentCount::One }, { DepthAttachmentCount::None }> for InterfaceRectangleDrawer {
+impl Drawer<{ BindGroupCount::One }, { ColorAttachmentCount::One }, { DepthAttachmentCount::One }> for InterfaceRectangleDrawer {
     type Context = InterfaceRenderPassContext;
     type DrawData<'data> = &'data [InterfaceRectangleInstruction];
 
@@ -198,7 +204,46 @@ impl Drawer<{ BindGroupCount::One }, { ColorAttachmentCount::One }, { DepthAttac
             }),
             primitive: Default::default(),
             multisample: MultisampleState::default(),
-            depth_stencil: None,
+            // Skips a window's own fragments where its colour key mark is.
+            depth_stencil: Some(DepthStencilState {
+                format: render_pass_context.depth_attachment_output_format()[0],
+                depth_write_enabled: Some(false),
+                depth_compare: Some(CompareFunction::NotEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            cache: None,
+            multiview_mask: None,
+        });
+
+        let mark_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some(DRAWER_NAME),
+            layout: Some(&pipeline_layout),
+            vertex: VertexState {
+                module: &shader_module,
+                entry_point: Some("vs_main"),
+                compilation_options: PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            fragment: Some(FragmentState {
+                module: &shader_module,
+                entry_point: Some("fs_mark"),
+                compilation_options: PipelineCompilationOptions::default(),
+                targets: &[Some(ColorTargetState {
+                    format: render_pass_context.color_attachment_formats()[0],
+                    blend: None,
+                    write_mask: ColorWrites::empty(),
+                })],
+            }),
+            primitive: Default::default(),
+            multisample: MultisampleState::default(),
+            depth_stencil: Some(DepthStencilState {
+                format: render_pass_context.depth_attachment_output_format()[0],
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
             cache: None,
             multiview_mask: None,
         });
@@ -210,6 +255,8 @@ impl Drawer<{ BindGroupCount::One }, { ColorAttachmentCount::One }, { DepthAttac
             bind_group_layout,
             bind_group,
             pipeline,
+            mark_pipeline,
+            keyed_windows: Vec::new(),
             draw_count: 0,
             instance_data: Vec::default(),
             bump: Bump::default(),
@@ -222,37 +269,31 @@ impl Drawer<{ BindGroupCount::One }, { ColorAttachmentCount::One }, { DepthAttac
             return;
         }
 
-        pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(1, &self.bind_group, &[]);
 
-        if self.bindless_support {
-            pass.draw(0..6, 0..self.draw_count as u32);
-        } else {
-            let mut current_texture_id = self.solid_pixel_texture.get_id();
+        if !self.bindless_support {
             pass.set_bind_group(2, self.solid_pixel_texture.get_bind_group(), &[]);
-
-            for (index, instruction) in draw_data.iter().enumerate() {
-                match instruction {
-                    InterfaceRectangleInstruction::Sprite { texture, .. } | InterfaceRectangleInstruction::Sdf { texture, .. }
-                        if texture.get_id() != current_texture_id =>
-                    {
-                        current_texture_id = texture.get_id();
-                        pass.set_bind_group(2, texture.get_bind_group(), &[]);
-                    }
-                    _ => {}
-                }
-
-                let index = index as u32;
-
-                pass.draw(0..6, index..index + 1);
-            }
         }
+
+        // Each colour keyed window first marks its keyed pixels, then draws without them (0x4D2980).
+        let mut drawn = 0;
+        let mut current_texture_id = self.solid_pixel_texture.get_id();
+
+        for window in self.keyed_windows.iter() {
+            self.draw_range(pass, draw_data, &mut current_texture_id, false, drawn..window.start);
+            self.draw_range(pass, draw_data, &mut current_texture_id, true, window.clone());
+            self.draw_range(pass, draw_data, &mut current_texture_id, false, window.clone());
+            drawn = window.end;
+        }
+
+        self.draw_range(pass, draw_data, &mut current_texture_id, false, drawn..self.draw_count as u32);
     }
 }
 
 impl Prepare for InterfaceRectangleDrawer {
     fn prepare(&mut self, device: &Device, instructions: &RenderInstruction) {
         self.draw_count = instructions.interface.len();
+        self.keyed_windows.clear();
 
         if self.draw_count == 0 {
             return;
@@ -293,7 +334,8 @@ impl Prepare for InterfaceRectangleDrawer {
                             texture_size: [1.0, 1.0],
                             rectangle_type: 0,
                             texture_index: 0,
-                            padding: Default::default(),
+                            layer: 0,
+                            padding: 0.0,
                         });
                     }
                     InterfaceRectangleInstruction::Sprite {
@@ -304,8 +346,15 @@ impl Prepare for InterfaceRectangleDrawer {
                         corner_diameter,
                         texture,
                         smooth,
+                        grey,
+                        mirror,
                     } => {
-                        let rectangle_type = if *smooth { 1 } else { 2 };
+                        let rectangle_type = match *grey {
+                            1 => 5,
+                            2 => 6,
+                            _ if *smooth => 1,
+                            _ => 2,
+                        };
 
                         let mut texture_index = texture_views.len() as i32;
                         let id = texture.get_id();
@@ -326,11 +375,12 @@ impl Prepare for InterfaceRectangleDrawer {
                             shadow_padding: [0.0, 0.0, 0.0, 0.0],
                             screen_position: (*screen_position).into(),
                             screen_size: (*screen_size).into(),
-                            texture_position: [0.0, 0.0],
-                            texture_size: [1.0, 1.0],
+                            texture_position: if *mirror { [1.0, 0.0] } else { [0.0, 0.0] },
+                            texture_size: if *mirror { [-1.0, 1.0] } else { [1.0, 1.0] },
                             rectangle_type,
                             texture_index,
-                            padding: Default::default(),
+                            layer: 0,
+                            padding: 0.0,
                         });
                     }
                     InterfaceRectangleInstruction::Sdf {
@@ -364,7 +414,8 @@ impl Prepare for InterfaceRectangleDrawer {
                             texture_size: [1.0, 1.0],
                             rectangle_type: 3,
                             texture_index,
-                            padding: Default::default(),
+                            layer: 0,
+                            padding: 0.0,
                         });
                     }
                     InterfaceRectangleInstruction::Text {
@@ -387,7 +438,8 @@ impl Prepare for InterfaceRectangleDrawer {
                             texture_size: (*texture_size).into(),
                             rectangle_type: 4,
                             texture_index: 0,
-                            padding: Default::default(),
+                            layer: 0,
+                            padding: 0.0,
                         });
                     }
                 }
@@ -405,6 +457,8 @@ impl Prepare for InterfaceRectangleDrawer {
                 font_map_texture.get_texture_view(),
                 &texture_views,
             );
+            drop(texture_views);
+            self.mark_keyed_windows(instructions);
         } else {
             for instruction in instructions.interface.iter() {
                 match instruction {
@@ -429,7 +483,8 @@ impl Prepare for InterfaceRectangleDrawer {
                             texture_size: [1.0, 1.0],
                             rectangle_type: 0,
                             texture_index: 0,
-                            padding: Default::default(),
+                            layer: 0,
+                            padding: 0.0,
                         });
                     }
 
@@ -441,8 +496,15 @@ impl Prepare for InterfaceRectangleDrawer {
                         corner_diameter,
                         texture: _,
                         smooth,
+                        grey,
+                        mirror,
                     } => {
-                        let rectangle_type = if *smooth { 1 } else { 2 };
+                        let rectangle_type = match *grey {
+                            1 => 5,
+                            2 => 6,
+                            _ if *smooth => 1,
+                            _ => 2,
+                        };
 
                         self.instance_data.push(InstanceData {
                             color: color.components_linear(),
@@ -452,11 +514,12 @@ impl Prepare for InterfaceRectangleDrawer {
                             shadow_padding: [0.0, 0.0, 0.0, 0.0],
                             screen_position: (*screen_position).into(),
                             screen_size: (*screen_size).into(),
-                            texture_position: [0.0, 0.0],
-                            texture_size: [1.0, 1.0],
+                            texture_position: if *mirror { [1.0, 0.0] } else { [0.0, 0.0] },
+                            texture_size: if *mirror { [-1.0, 1.0] } else { [1.0, 1.0] },
                             rectangle_type,
                             texture_index: 0,
-                            padding: Default::default(),
+                            layer: 0,
+                            padding: 0.0,
                         });
                     }
                     InterfaceRectangleInstruction::Sdf {
@@ -479,7 +542,8 @@ impl Prepare for InterfaceRectangleDrawer {
                             texture_size: [1.0, 1.0],
                             rectangle_type: 3,
                             texture_index: 0,
-                            padding: Default::default(),
+                            layer: 0,
+                            padding: 0.0,
                         });
                     }
                     InterfaceRectangleInstruction::Text {
@@ -502,12 +566,14 @@ impl Prepare for InterfaceRectangleDrawer {
                             texture_size: (*texture_size).into(),
                             rectangle_type: 4,
                             texture_index: 0,
-                            padding: Default::default(),
+                            layer: 0,
+                            padding: 0.0,
                         });
                     }
                 }
             }
 
+            self.mark_keyed_windows(instructions);
             self.instance_data_buffer.reserve(device, self.instance_data.len());
             self.bind_group = Self::create_bind_group(
                 device,
@@ -525,6 +591,51 @@ impl Prepare for InterfaceRectangleDrawer {
 }
 
 impl InterfaceRectangleDrawer {
+    /// Gives each colour keyed window its own layer (1..), see `layer_depth` in `interface.slang`.
+    fn mark_keyed_windows(&mut self, instructions: &RenderInstruction) {
+        for (range, keyed) in instructions.interface_windows {
+            if *keyed && range.end <= self.instance_data.len() {
+                let layer = self.keyed_windows.len() as u32 + 1;
+                self.instance_data[range.clone()].iter_mut().for_each(|data| data.layer = layer);
+                self.keyed_windows.push(range.start as u32..range.end as u32);
+            }
+        }
+    }
+
+    fn draw_range(
+        &self,
+        pass: &mut RenderPass<'_>,
+        draw_data: &[InterfaceRectangleInstruction],
+        current_texture_id: &mut u64,
+        mark: bool,
+        range: Range<u32>,
+    ) {
+        if range.is_empty() {
+            return;
+        }
+
+        pass.set_pipeline(if mark { &self.mark_pipeline } else { &self.pipeline });
+
+        if self.bindless_support {
+            pass.draw(0..6, range);
+            return;
+        }
+
+        for index in range {
+            match &draw_data[index as usize] {
+                InterfaceRectangleInstruction::Sprite { texture, .. } | InterfaceRectangleInstruction::Sdf { texture, .. }
+                    if texture.get_id() != *current_texture_id =>
+                {
+                    *current_texture_id = texture.get_id();
+                    pass.set_bind_group(2, texture.get_bind_group(), &[]);
+                }
+                _ => {}
+            }
+
+            pass.draw(0..6, index..index + 1);
+        }
+    }
+
     fn create_bind_group_bindless(
         device: &Device,
         bind_group_layout: &BindGroupLayout,

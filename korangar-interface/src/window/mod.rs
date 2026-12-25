@@ -48,6 +48,7 @@ pub trait Window<App: Application>: private::Sealed {
         generator: &mut ElementIdGenerator,
         text_layouter: &App::TextLayouter,
         window_size: App::Size,
+        interface_scaling: f32,
     ) -> DisplayInformation;
 
     /// Lay out the window.
@@ -93,6 +94,42 @@ where
     fn to_window_mut<'a>(self_path: impl Path<App, Self>) -> impl Window<App> + 'a;
 }
 
+/// How the frame (background, title bar, buttons) of a window is drawn.
+///
+/// `Flat` is the default frame from the [`WindowTheme`]. `Custom` hands the frame to the application (see
+/// [`Application::custom_frame_geometry`] and [`Application::draw_custom_frame`]); the number selects the application
+/// defined frame recipe. A window without a custom frame behaves exactly as before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WindowFrame {
+    #[default]
+    Flat,
+    Custom(u32),
+}
+
+/// The hit areas of a custom window frame, computed by the application. All areas are window space pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct CustomFrameGeometry {
+    /// Dragging the window by this area moves it.
+    pub drag_area: Area,
+    /// Clicking this area closes the window (only used when the window is closable).
+    pub close_area: Option<Area>,
+    /// Dragging this area resizes a resizable window (`None`: 13 x 13 pixels in the bottom right corner).
+    pub resize_area: Option<Area>,
+}
+
+/// What the application needs to draw a custom window frame.
+pub struct CustomFrameDraw<'a> {
+    /// The full area of the window (title bar included).
+    pub area: Area,
+    /// The window title.
+    pub title: &'a str,
+    pub geometry: CustomFrameGeometry,
+    pub title_hovered: bool,
+    pub close_hovered: bool,
+    pub closable: bool,
+    pub resizable: bool,
+}
+
 #[derive(RustState)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 pub struct WindowTheme<App>
@@ -131,11 +168,29 @@ where
     pub id: u64,
     pub anchor: Anchor<App>,
     pub size: App::Size,
+    /// Offset applied when the anchor is initialized (cascaded windows of one class).
+    pub cascade: f32,
+    /// Top left corner a new window is put at instead of its saved or default place (taken by the first layout).
+    pub place: Option<App::Position>,
+    /// Added to the position by the first move of a window opened with `Interface::open_window_dragged`.
+    pub shift: Option<App::Position>,
+    /// The anchor and size came from the window cache: the first layout asks
+    /// [`Application::saved_window_valid`] whether to keep them.
+    pub validate: bool,
+    /// `size` is the one the caller asked for (`Interface::open_window_at_sized`): the first layout keeps it (clamped to the
+    /// limits of the window) instead of the application's default size.
+    pub keep_size: bool,
+    /// The scaling and the screen size (screen pixels) a default placed window was initialized with. While it is set
+    /// the window has not been moved: a change of the scaling places it again like a new window of that scaling would
+    /// be (a window pinned to a screen edge or at a fraction of the screen keeps that place), on the screen it started on.
+    pub default_placed: Option<(f32, App::Size)>,
 }
 
 pub(crate) struct DisplayInformation {
     pub real_area: Area,
     pub display_height: f32,
+    /// The interface scaling of the layout `real_area` is from.
+    pub scaling: f32,
 }
 
 pub struct WindowLayoutInfoSet<T> {
@@ -205,7 +260,7 @@ impl<App: Application> ClickHandler<App> for CloseClickHandler {
     }
 }
 
-pub struct WindowInternal<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, Elements>
+pub struct WindowInternal<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, Elements>
 where
     App: Application,
     Elements: Element<App>,
@@ -234,6 +289,7 @@ where
     maximum_height: U,
     theme: App::ThemeType,
     class: Option<App::WindowClass>,
+    frame: V,
     elements: Elements,
     // HACK: This is a bit ugly since all of these store the window_id. Ideally, we would be able
     // to inject some data into the click action instead.
@@ -245,8 +301,8 @@ where
     layout_info: Option<WindowLayoutInfoSet<<Elements as Element<App>>::LayoutInfo>>,
 }
 
-impl<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, Elements>
-    WindowInternal<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, Elements>
+impl<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, Elements>
+    WindowInternal<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, Elements>
 where
     App: Application,
     Elements: Element<App>,
@@ -276,6 +332,7 @@ where
         maximum_height: U,
         theme: App::ThemeType,
         class: Option<App::WindowClass>,
+        frame: V,
         elements: Elements,
     ) -> Self {
         Self {
@@ -303,6 +360,7 @@ where
             maximum_height,
             theme,
             class,
+            frame,
             elements,
             close_click_action: CloseClickHandler::default(),
             move_click_action: MoveClickHandler::default(),
@@ -314,16 +372,16 @@ where
     }
 }
 
-impl<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, Elements> private::Sealed
-    for WindowInternal<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, Elements>
+impl<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, Elements> private::Sealed
+    for WindowInternal<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, Elements>
 where
     App: Application,
     Elements: Element<App>,
 {
 }
 
-impl<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, Elements> Window<App>
-    for WindowInternal<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, Elements>
+impl<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, Elements> Window<App>
+    for WindowInternal<App, Title, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, Elements>
 where
     App: Application,
     Title: AsRef<str>,
@@ -348,6 +406,7 @@ where
     S: Selector<App, f32>,
     T: Selector<App, f32>,
     U: Selector<App, f32>,
+    V: Selector<App, WindowFrame>,
     Elements: Element<App>,
     <Elements as Element<App>>::LayoutInfo: 'static,
 {
@@ -372,6 +431,7 @@ where
         generator: &mut ElementIdGenerator,
         text_layouter: &App::TextLayouter,
         window_size: App::Size,
+        interface_scaling: f32,
     ) -> DisplayInformation {
         self.close_click_action.update(data.id);
         self.move_click_action.update(data.id);
@@ -391,24 +451,110 @@ where
         let minimum_height = *state.get(&self.minimum_height);
         let maximum_height = *state.get(&self.maximum_height);
 
-        let adjusted_size = App::Size::new(
+        let default_size = self.class.and_then(|class| App::default_window_size(state, class));
+        // A further window of an open class starts with the cache's never-resized size (0 wide): it opens at the default too.
+        // A cached size is kept even when the window was never moved (its cached anchor is still initializing).
+        if !data.keep_size
+            && ((data.anchor.is_initializing() && !data.validate) || data.place.is_some() || data.size.width() == 0.0)
+            && let Some((width, height)) = default_size
+        {
+            data.size = App::Size::new(width, height);
+        }
+
+        let mut adjusted_size = App::Size::new(
             data.size.width().min(maximum_width).max(minimum_width),
             data.size.height().min(maximum_height).max(minimum_height),
         );
 
-        if data.anchor.is_initializing() {
-            data.anchor.initialize(window_size, adjusted_size);
+        let unresized = default_size.is_some_and(|(width, height)| adjusted_size.width() == width && adjusted_size.height() == height);
+        if let Some(step) = self.class.and_then(|class| App::window_size_step(state, class)).filter(|step| *step > 0.0 && !unresized) {
+            let snap = |size: f32, minimum: f32| minimum + ((size - minimum) / step + 1e-3).floor() * step;
+            adjusted_size = App::Size::new(
+                snap(adjusted_size.width(), minimum_width),
+                snap(adjusted_size.height(), minimum_height),
+            );
         }
 
-        // Adjust position
-        let real_position = {
-            let anchor_position = data.anchor.to_position(window_size);
-            let half_width = adjusted_size.width() / 2.0;
+        // Placement works in interface pixels: the screen of the interface is the screen divided by the interface scaling,
+        // window sizes are in interface pixels and positions (the window's top left) in screen pixels.
+        let interface_screen = App::Size::new(window_size.width() / interface_scaling, window_size.height() / interface_scaling);
 
-            App::Position::new(
-                anchor_position.left().max(-half_width).min(window_size.width() - half_width),
-                anchor_position.top().max(0.0).min(window_size.height() - title_height),
-            )
+        // A saved place the application rejects opens at the defaults. The original saves the size the window shows, so
+        // the check sees the clamped and snapped size, not the raw size a resize drag accumulated in the cache.
+        if std::mem::take(&mut data.validate)
+            && !data.anchor.is_initializing()
+            && let Some(class) = self.class
+            && !{
+                let saved = data.anchor.to_position(window_size, interface_scaling);
+                let saved = App::Position::new(saved.left() / interface_scaling, saved.top() / interface_scaling);
+                App::saved_window_valid(state, class, saved, adjusted_size, interface_screen)
+            }
+        {
+            data.anchor = Anchor::default();
+            data.size = match default_size {
+                Some((width, height)) => App::Size::new(width, height),
+                None => App::Size::new(0.0, f32::MAX),
+            };
+            adjusted_size = App::Size::new(
+                data.size.width().min(maximum_width).max(minimum_width),
+                data.size.height().min(maximum_height).max(minimum_height),
+            );
+        }
+
+        // A default placed window that was not moved is placed again when the scaling changes, on the screen it was
+        // first placed on (a resolution change keeps its offset from the center like before).
+        let mut placed_on = window_size;
+        if let Some((scaling, screen)) = data.default_placed
+            && scaling != interface_scaling
+            && data.place.is_none()
+        {
+            data.anchor = Anchor::default();
+            placed_on = screen;
+        }
+        if data.anchor.is_initializing() {
+            let screen = App::Size::new(placed_on.width() / interface_scaling, placed_on.height() / interface_scaling);
+            let top = self.class.and_then(|class| App::default_window_top(state, class, screen, adjusted_size));
+            let left = self.class.and_then(|class| App::default_window_left(state, class, screen, adjusted_size));
+            let position = top.map(|(position_left, top)| (position_left.or(left), top));
+            data.anchor.initialize(placed_on, adjusted_size, position, interface_scaling);
+            data.anchor.shift(data.cascade);
+            data.default_placed = Some((interface_scaling, placed_on));
+        }
+        if let Some(position) = data.place.take() {
+            // `position` is in interface pixels like the areas of `Interface::windows_info`.
+            let position = App::Position::new(position.left() * interface_scaling, position.top() * interface_scaling);
+            let scaled_size = App::Size::new(adjusted_size.width() * interface_scaling, adjusted_size.height() * interface_scaling);
+            data.anchor.update(window_size, position, scaled_size, interface_scaling);
+            data.default_placed = None;
+        }
+
+        // Adjust position (a window pinned to the bottom edge keeps its bottom there when its height changes).
+        let pinned_left = self.class.and_then(|class| App::pinned_window_left(state, class));
+        let real_position = if let Some(left) = pinned_left {
+            App::Position::new(left * interface_scaling, window_size.height() - adjusted_size.height() * interface_scaling)
+        } else {
+            let anchor_position = data.anchor.to_position(window_size, interface_scaling);
+            let width = adjusted_size.width() * interface_scaling;
+            let half_width = width / 2.0;
+
+            let mut left = anchor_position.left().max(-half_width).min(window_size.width() - half_width);
+            let mut top = anchor_position.top().max(0.0).min(window_size.height() - title_height * interface_scaling);
+
+            // ponytail: at a scaling other than 1 a window that fits the screen is kept fully on it (saved places from
+            // another scaling), at 1 the original clamp above stays. The height is the one of the last layout.
+            if interface_scaling != 1.0 {
+                if width <= window_size.width() {
+                    left = left.max(0.0).min(window_size.width() - width);
+                }
+                if let Some(info) = &self.layout_info {
+                    let height = info.area.height * interface_scaling;
+                    if height <= window_size.height() {
+                        top = top.max(0.0).min(window_size.height() - height);
+                    }
+                }
+            }
+
+            App::Position::new(left, top)
         };
 
         let available_area = Area {
@@ -444,6 +590,7 @@ where
         DisplayInformation {
             real_area: area,
             display_height,
+            scaling: interface_scaling,
         }
     }
 
@@ -457,6 +604,74 @@ where
 
         if layout_info.area.check().dont_mark().run(layout) {
             layout.set_hovered();
+        }
+
+        // Custom frame: the application provides the hit areas and draws the frame. Anything else is the flat frame below.
+        if let WindowFrame::Custom(recipe) = *state.get(&self.frame) {
+            let closable = *state.get(&self.closable);
+
+            if let Some(geometry) = App::custom_frame_geometry(state, recipe, layout_info.area, closable) {
+                let close_hovered = match (closable, geometry.close_area) {
+                    (true, Some(close_area)) => {
+                        let hovered = close_area.check().run(layout);
+
+                        if hovered {
+                            layout.register_click_handler(MouseButton::Left, &self.close_click_action);
+                        }
+
+                        hovered
+                    }
+                    _ => false,
+                };
+
+                // Only windows that can actually be resized get the (bottom right) resize area.
+                let horizontal_resize_available = *state.get(&self.minimum_width) != *state.get(&self.maximum_width);
+                let vertical_resize_available = *state.get(&self.resizable);
+                if horizontal_resize_available || vertical_resize_available {
+                    let resize_area = geometry.resize_area.unwrap_or(Area {
+                        left: layout_info.area.left + layout_info.area.width - 13.0,
+                        top: layout_info.area.top + layout_info.area.height - 13.0,
+                        width: 13.0,
+                        height: 13.0,
+                    });
+
+                    if resize_area.check().run(layout) {
+                        match (horizontal_resize_available, vertical_resize_available) {
+                            (true, true) => layout.register_click_handler(MouseButton::Left, &self.resize_click_action),
+                            (true, false) => layout.register_click_handler(MouseButton::Left, &self.horizontal_resize_click_action),
+                            _ => layout.register_click_handler(MouseButton::Left, &self.vertical_resize_click_action),
+                        }
+                        layout.set_hovered();
+                    }
+                }
+
+                layout.with_clip(layout_info.area, |layout| {
+                    layout.with_layer(|layout| {
+                        self.elements
+                            .lay_out(state, ElementStore::new(store, data.id), &layout_info.children, layout);
+                    });
+                });
+
+                // The drag area is checked after the elements so that it can cover the whole window (baked
+                // front end windows) without taking the clicks of the elements on it.
+                let title_hovered = geometry.drag_area.check().run(layout);
+
+                if title_hovered {
+                    layout.register_click_handler(MouseButton::Left, &self.move_click_action);
+                }
+
+                App::draw_custom_frame(state, recipe, layout, &CustomFrameDraw {
+                    area: layout_info.area,
+                    title: state.get(&self.title).as_ref(),
+                    geometry,
+                    title_hovered,
+                    close_hovered,
+                    closable,
+                    resizable: vertical_resize_available || horizontal_resize_available,
+                });
+
+                return;
+            }
         }
 
         let close_button = if *state.get(&self.closable) {

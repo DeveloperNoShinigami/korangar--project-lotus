@@ -65,6 +65,31 @@ impl PlayerCamera {
         self.view_angle.set_desired(DEFAULT_ANGLE);
     }
 
+    /// Current and desired camera distance, for the MCP dev interface.
+    #[cfg(feature = "mcp")]
+    pub fn mcp_distance(&self) -> (f32, f32) {
+        (self.camera_distance.get_current(), self.camera_distance.get_desired())
+    }
+
+    /// Current and desired view angle in degrees, for the MCP dev interface.
+    #[cfg(feature = "mcp")]
+    pub fn mcp_angle_degrees(&self) -> (f32, f32) {
+        (self.view_angle.get_current().to_degrees(), self.view_angle.get_desired().to_degrees())
+    }
+
+    /// Sets the desired camera distance (clamped), for the MCP dev interface.
+    #[cfg(feature = "mcp")]
+    pub fn mcp_set_distance(&mut self, distance: f32) {
+        self.camera_distance
+            .set_desired(distance.clamp(MINIMUM_CAMERA_DISTANCE, MAXIMUM_CAMERA_DISTANCE));
+    }
+
+    /// Sets the desired view angle in degrees, for the MCP dev interface.
+    #[cfg(feature = "mcp")]
+    pub fn mcp_set_angle_degrees(&mut self, degrees: f32) {
+        self.view_angle.set_desired(degrees.to_radians());
+    }
+
     pub fn is_rotating_or_zooming_fast(&self) -> bool {
         let rotation_velocity = self.view_angle.get_velocity();
         let zoom_velocity = self.camera_distance.get_velocity();
