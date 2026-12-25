@@ -54,12 +54,15 @@ Windows 10 or 11 (64 bit) is the only system this fork is tested on. You need th
 
 ### The easy way: the ready-to-play download
 
-1. Download `Korangar-Classic-....zip` from the [latest release](https://github.com/DeveloperNoShinigami/korangar--project-lotus/releases/latest) and unzip it.
-2. Copy your 2022 Ragnarok client into its `RO` folder, then the English translation (`data` and `System`) over it.
-3. Start a server on your PC ([rathena_2026](https://github.com/DeveloperNoShinigami/rathena_2026)), or enter the address of someone else's in `archive\data\sclientinfo.xml`.
-4. Double-click `Play.bat`.
+1. Download the game (`Korangar-Classic-....zip`) and the server (`Korangar-Classic-Server-....zip`) from the [latest release](https://github.com/DeveloperNoShinigami/korangar--project-lotus/releases/latest) and unzip both.
+2. Copy your 2022 Ragnarok client into the `RO` folder of the game, then the English translation (`data` and `System`) over it.
+3. Double-click `Start Server.bat` in the server folder and wait for "The server is ready". The first start sets up its database by itself.
+4. Double-click `Play.bat` in the game folder.
+5. Log in as described under [Play](#5-play) below. Click your character, then the pink Poring on the right to enter the world.
 
-`READ ME FIRST.txt` in the download has the same steps with more detail. How to log in the first time is under [Play](#5-play) below.
+To play on someone else's server, skip the server download and enter its address in `archive\data\sclientinfo.xml`.
+
+`READ ME FIRST.txt` in the download has the same steps with more detail.
 
 The rest of this section is for building the client yourself.
 
